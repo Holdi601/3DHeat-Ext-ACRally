@@ -20,6 +20,7 @@ from heat3d_ext_acrally.acrallycourse import (
     _score,
     describe_frame,
     frames,
+    front_faces,
     ground_kind,
     placed_part,
 )
@@ -137,6 +138,16 @@ class TestTheFrame:
         scores = [_score(lap, grid, f) for f in frames()]
         assert int(np.argmax(scores)) == 5 and scores[5] > 0.95
         assert describe_frame(frame).startswith("x = ")
+
+    def test_the_ground_faces_up_in_every_frame(self):
+        # A ground triangle as Unreal stores it: (b - a) x (c - a) points down
+        # (-Z), away from its front.
+        unreal = np.array([[0.0, 0.0, 0.0], [0.0, 100.0, 0.0], [100.0, 0.0, 0.0]])
+        faces = np.array([[0, 1, 2]])
+        for f in frames():
+            world = np.c_[unreal, np.ones(3)] @ f[:, :3]
+            a, b, c = world[front_faces(faces, f)[0]]
+            assert np.cross(b - a, c - a)[1] > 0
 
     def test_ground_tiles_are_road_or_terrain(self):
         assert ground_kind("/Game/Environments/S/MeshesTrack/Splits/SM_STrack0101_Road_0") == "road"

@@ -53,6 +53,17 @@ CATEGORY_COLOUR = {
 DEFAULT_CATEGORIES = ("barriers", "signs", "buildings", "infrastructure", "rocks", "props", "kerbs")
 
 
+def front_faces(faces: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    """
+    A mesh's triangles wound counter-clockwise seen from their front, as glTF
+    draws them, once `matrix` (row vectors, Unreal's frame to the course's) has
+    moved them. Unreal orders a triangle so that (b - a) x (c - a) points away
+    from its front: a matrix that mirrors (the usual Unreal-to-glTF case)
+    turns that round by itself, one that does not needs the order reversed.
+    """
+    return faces if np.linalg.det(matrix[:3, :3]) < 0 else faces[:, [0, 2, 1]]
+
+
 def placed_part(kind: str) -> str:
     """
     The part a category of placed model is written as. Kerbs are driving
@@ -409,7 +420,7 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
         lod = mesh.lods[0]
         unreal = np.c_[lod.positions.astype(np.float64), np.ones(len(lod.positions))] @ p.matrix[:, :3]
         world = np.c_[unreal, np.ones(len(unreal))] @ frame[:, :3]
-        faces = lod.faces if np.linalg.det((p.matrix @ frame)[:3, :3]) > 0 else lod.faces[:, [0, 2, 1]]
+        faces = front_faces(lod.faces, p.matrix @ frame)
         faces = faces[corridor.triangles(world, faces)]
         if not len(faces):
             continue
@@ -469,7 +480,7 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
             low, high = world[:, [0, 2]].min(axis=0), world[:, [0, 2]].max(axis=0)
             if not corridor.touches(low, high):
                 continue
-            faces = lod.faces if np.linalg.det(matrix[:3, :3]) > 0 else lod.faces[:, [0, 2, 1]]
+            faces = front_faces(lod.faces, matrix)
             by_part.setdefault(kind, []).append((world, faces))
             copies[kind] = copies.get(kind, 0) + 1
         if by_part:

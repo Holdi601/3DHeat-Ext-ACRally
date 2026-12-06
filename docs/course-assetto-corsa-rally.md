@@ -185,7 +185,12 @@ match wins):
   BeamNG, until it fits. Kerbs keep full detail and are never left out. The
   summary prints `placed on it (N triangles of a B budget)` and, when copies
   went, `N copies left out to fit the budget, the furthest from the driving first`.
-- Every category is one part in a flat colour: `ground:kerbs` for kerbs, which
+- Every triangle faces the way it does in the game: Unreal orders a triangle
+  so that `(b - a) x (c - a)` points away from its front, so the order is kept
+  where the placement mirrors (the usual case) and reversed where it does not,
+  which makes them counter-clockwise from the front, as glTF reads them.
+- Every category is one part in a flat colour (also written per vertex as
+  `COLOR_0`): `ground:kerbs` for kerbs, which
   are driving surface, as in Forza and BeamNG, and `structure:<category>` for the
   rest:
 

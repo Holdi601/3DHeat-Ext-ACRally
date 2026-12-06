@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Courses: every triangle now faces up and out as in the game. The ground and the placed models
+  were wound the wrong way round (seen from above, the ground showed its back and its normals
+  pointed down; buildings were inside out). Courses written by 0.5.0 are seen as outdated.
+
 ## 0.5.0
 
 - Whole stages without a run: `extract [STAGE ...]` (and `course <Stage>`) writes each stage's road,

@@ -18,7 +18,7 @@ from .app.spec import Check, GameSpec, Input, MapSource, Spec, Task, game_folder
 
 TOOL = "heat3d-acrally-maps"
 #: Courses, cars and catalogues made by an older version than this are `outdated` (bump when the output changes).
-OUTPUT_VERSION = "0.5.0"
+OUTPUT_VERSION = "0.6.0"
 
 
 def _find(given: str | None) -> Path | None:
