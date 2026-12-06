@@ -64,6 +64,7 @@ other tools.
 |---|---|
 | [Before you start](before-you-start.md) | Python, GameFiles, Oodle, a terminal, a first run |
 | [Course export: course](course-assetto-corsa-rally.md) | how a run becomes a course: the install, the stage, the frame, ground, texture, models |
+| [Whole stages, cars and the catalogue](extract.md) | `extract`, `cars`, `catalogue`: the course card, the car file, the catalogue; replays |
 | [Finding the game: stages](stages.md) | where Assetto Corsa Rally is found, what `stages` prints |
 | [What is this file: identify](identify.md) | the game's own IoStore containers |
 | [Terms and licence](terms.md) | the game's content, the formats, a project of its own |

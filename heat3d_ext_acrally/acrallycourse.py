@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .acrally import Placement, Stage, find_paks, list_stages, read_stage
+from .acrally import Placement, Stage, find_paks, is_track_tile, list_stages, open_packages, read_stage
 from heat3d_gamefiles.corridor import Corridor
 from heat3d_gamefiles.glb import Part, compute_normals, write_glb
 from heat3d_gamefiles.iostore import IoStoreError, Store
@@ -110,7 +110,7 @@ def describe_frame(frame: np.ndarray) -> str:
 def ground_kind(mesh: str) -> str | None:
     """`road` or `terrain` for the stage's own ground tiles; None for the rest."""
     path = mesh.lower()
-    if "/meshestrack/" in path:
+    if is_track_tile(path):
         # Split tiles say which half they are; an unsplit one - the ice
         # school's frozen lake - is all driving surface.
         return "terrain" if "_terrain" in path.rsplit("/", 1)[-1] else "road"
@@ -341,7 +341,7 @@ def export(driven, target: Path, args, *, paks: Path | None = None) -> int:
     except IoStoreError as exc:
         print(exc, file=sys.stderr)
         return 1
-    packages = Packages(store)
+    packages = open_packages(store)
     shelf = MeshShelf(packages)
     route = np.asarray(driven.positions, dtype=np.float64)
     wanted = getattr(args, "level", None)
@@ -371,11 +371,15 @@ def export(driven, target: Path, args, *, paks: Path | None = None) -> int:
         return 2
     frame = best.frame
     print(f"  on {best.stage}: {best.score:.0%} of the lap lies on its road, read as {describe_frame(frame)}")
+    stage = read_stage(packages, best.stage, instanced=args.trees)
+    return write_course(packages, shelf, stage, frame, route, target, args)
 
+
+def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.ndarray, route: np.ndarray, target: Path, args, *, what: str = "the driving") -> int:
+    """The stage's ground and what stands on it within the margin of `route` (in `frame`), as one `.glb`."""
     corridor = Corridor(route, args.margin)
     reach = Corridor(route, args.margin + 60.0)
-    print(f"  cutting {args.margin:,.0f} m either side of the driving: {corridor.area / 1e6:,.2f} km2")
-    stage = read_stage(packages, best.stage, instanced=args.trees)
+    print(f"  cutting {args.margin:,.0f} m either side of {what}: {corridor.area / 1e6:,.2f} km2")
     if stage.unread:
         print(f"  {sum(stage.unread.values()):,} of {stage.read + sum(stage.unread.values()):,} components could not be read: {stage.unread}")
 
@@ -433,7 +437,7 @@ def export(driven, target: Path, args, *, paks: Path | None = None) -> int:
     if images:
         print(f"  baked {sum(i is not None for i in images.values())} ground textures at {args.texture_size} px ({TILE_CM / 100 / args.texture_size * 100:.0f} cm a pixel)")
     if not any(ground_counts.values()):
-        print(f"\nno ground of {best.stage} lies along the driving.", file=sys.stderr)
+        print(f"\nno ground of {stage.name} lies along {what}.", file=sys.stderr)
         return 1
     print("\n  what the ground is made of:")
     total = max(1, sum(ground_counts.values()))
@@ -581,3 +585,141 @@ def _levels(chosen, shelf: MeshShelf, frame: np.ndarray, route: np.ndarray, budg
             total -= cost[number]
             dropped += 1
     return out, budget, dropped
+
+
+#: A stage's road, sampled for the band the whole-stage export keeps: one point per this many metres.
+ROAD_SAMPLE = 4.0
+
+
+def road_points(stage: Stage, shelf: MeshShelf, frame: np.ndarray) -> np.ndarray:
+    """Every road tile's vertices in `frame`, one per `ROAD_SAMPLE` square (the stage's whole road)."""
+    chunks = []
+    for placed in stage.placed:
+        if ground_kind(placed.mesh) != "road":
+            continue
+        mesh = shelf.get(placed.mesh)
+        if mesh is None:
+            continue
+        lod = mesh.lods[-1]
+        unreal = np.c_[lod.positions.astype(np.float64), np.ones(len(lod.positions))] @ placed.matrix[:, :3]
+        chunks.append(np.c_[unreal, np.ones(len(unreal))] @ frame[:, :3])
+    if not chunks:
+        return np.zeros((0, 3))
+    points = np.concatenate(chunks)
+    _, keep = np.unique(np.floor(points[:, [0, 2]] / ROAD_SAMPLE).astype(np.int64), axis=0, return_index=True)
+    return points[np.sort(keep)]
+
+
+def stage_card(stage: str, lines, gate_list, check, *, extractor: str, frame_note: str, routes: list[dict] | None = None) -> dict:
+    """
+    The course's card (`.course.json`): the stage, its frame, its routes (the road's centre line with
+    the distance along it, its edges, the ideal line, start and finish, one per direction), the
+    physics engine's driving lines where it keeps them, and the timing gates.
+    """
+    card: dict = {
+        "format": "heat3d-acrally-stage",
+        "version": 1,
+        "game": "assetto-corsa-rally",
+        "stage": stage,
+        "extractor": extractor,
+        "frame": frame_note,
+    }
+    if check is not None:
+        card["frameCheck"] = {"share": round(check[0], 4), "vertices": check[1]}
+    out_lines = []
+    for line in lines:
+        p = line.points
+        out_lines.append({
+            "length": round(line.length, 1),
+            "start": [round(float(v), 3) for v in p[0]],
+            "finish": [round(float(v), 3) for v in p[-1]],
+            "x": [round(float(v), 3) for v in p[:, 0]],
+            "y": [round(float(v), 3) for v in p[:, 1]],
+            "z": [round(float(v), 3) for v in p[:, 2]],
+            "distance": [round(float(v), 2) for v in line.distance],
+        })
+    if routes:
+        card["routes"] = routes
+        main = next((r for r in routes if r.get("direction") == "forward"), routes[0])
+        card["length"] = main["stageLength"]
+        card["start"], card["finish"] = main["start"], main["finish"]
+        card["line"] = main["center"]
+    if out_lines:
+        card["lines"] = out_lines
+        card.setdefault("length", max(l["length"] for l in out_lines))
+    if gate_list:
+        card["gates"] = [{"name": g.name, "group": g.group, "position": list(g.position)} for g in gate_list]
+    return card
+
+
+def export_stage(stage_name: str, target: Path, args, *, paks: Path | None = None) -> int:
+    """
+    A whole stage, no run needed: its road and the ground and models within the margin of it, in the
+    telemetry's frame (the physics engine's, checked on the stage's own physics tiles), the `.glb` and
+    beside it the `.course.json` with the stage's driving lines and timing gates.
+    """
+    import json
+
+    from . import __version__
+    from .acrally import stage_packages
+    from .baked import PHYSICS_FRAME, baked_data, check_frame, driving_lines, gates
+    from .splines import polyline, route_card, routes
+
+    paks = Path(paks) if paks else find_paks()
+    if paks is None:
+        print("no Assetto Corsa Rally install found in the Steam libraries. Name its folder with --install.", file=sys.stderr)
+        return 2
+    try:
+        store = Store(paks)
+    except IoStoreError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    packages = open_packages(store)
+    names = list_stages(packages)
+    match = next((s for s in names if s.lower() == stage_name.lower()), None)
+    if match is None:
+        print(f"no stage called {stage_name!r}; there are: {', '.join(names)}", file=sys.stderr)
+        return 2
+    shelf = MeshShelf(packages)
+    stage = read_stage(packages, match, instanced=getattr(args, "trees", False))
+    frame = PHYSICS_FRAME
+    data = baked_data(packages, match)
+    check = check_frame(data, stage.placed, shelf) if data is not None else None
+    if check is None:
+        note = "physics (x = X/100, y = Z/100, z = Y/100 of Unreal's world); not checked: no physics tile to check it on"
+    else:
+        note = "physics (x = X/100, y = Z/100, z = Y/100 of Unreal's world)"
+        print(f"  frame: {check[0]:.0%} of {check[1]} physics-tile vertices lie on their Unreal tile")
+        if check[0] < 0.9:
+            print("  the physics tiles do not lie on the Unreal tiles in the telemetry's frame: refusing to guess", file=sys.stderr)
+            return 1
+    lines = driving_lines(data) if data is not None else []
+    paths = stage_packages(packages, match)
+    gate_list = gates(packages, paths)
+    found = routes(packages, paths)
+    cards = [route_card(r, frame, gate_list) for r in found]
+    if found:
+        # The road along the stage's own routes: the centre lines and both edges, nothing off them.
+        pieces = [polyline(c, frame)[0] for r in found for c in (r.center, r.left, r.right) if c is not None]
+        route = np.concatenate(pieces)
+    else:
+        route = road_points(stage, shelf, frame)
+        if not len(route):
+            print(f"{match} has no road tiles", file=sys.stderr)
+            return 1
+    if lines:
+        route = np.concatenate([route] + [l.points for l in lines])
+    told = ", ".join("%s %.2f km" % (c["direction"] or "?", c["stageLength"] / 1000) for c in cards)
+    print(f"  {match}: {len(stage.placed):,} models placed, {len(found)} routes"
+          + (f" ({told})" if cards else "")
+          + f", {len(lines)} driving lines, {len(gate_list)} timing gates")
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    code = write_course(packages, shelf, stage, frame, route, target, args, what="the stage's road")
+    if code != 0:
+        return code
+    card = stage_card(match, lines, gate_list, check, extractor=__version__, frame_note=note, routes=cards)
+    card_path = target.with_name(target.name[: -len(target.suffix)] + ".course.json")
+    card_path.write_text(json.dumps(card, separators=(",", ":")), encoding="utf-8")
+    print(f"wrote {card_path} ({card_path.stat().st_size:,} bytes)")
+    return 0

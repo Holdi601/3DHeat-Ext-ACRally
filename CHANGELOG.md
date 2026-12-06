@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.0
+
+- Whole stages without a run: `extract [STAGE ...]` (and `course <Stage>`) writes each stage's road,
+  ground and placed models along both of its runs into `<levels>/acrally/courses/<Stage>.glb`, with a
+  `.course.json` card: both runs' centre lines with the distance along them, the road's edges and the
+  game's ideal line, start and finish at the timing gates, the timing gates, and (where the game keeps
+  them) the physics engine's driving lines. The routes are the stage's own spline actors.
+- The frame is the telemetry's, checked on every stage: the physics engine's copy of the stage (its
+  baked data) lies on the Unreal road tiles with `x = X/100, y = Z/100, z = Y/100`; an export refuses
+  when it does not fit, and the card records the check.
+- The stage list reads the current layout (road tiles in `GeneratedSplits`); menus and service parks
+  are left out.
+- Cars: `cars` writes `<levels>/acrally/acrally.h3dcars` (car file version 2): every car at its true
+  size, body panels seated where the car's collision skin puts them, windows, and four wheels (tyre,
+  rim, disc) at the suspension's wheel bones, with material kinds.
+- Catalogue: `catalogue` writes `<levels>/acrally/catalogue.json` from the game's own tables: cars
+  (make, model, year, class, drivetrain, engine, induction, gearbox) and stages (name, region,
+  surface, variants, length).
+- The app keeps the stages, the car file and the catalogue current (new and changed ones found by
+  the extract record); `plugin.json` declares maps, cars and catalogue.
+- Timing gates are read for every stage (their labels differ between stages; a trigger box's extent
+  before its location is skipped).
+- `/Game/...` names are mapped onto the game's own Content folder, never a plugin's.
+
 ## 0.4.0
 
 - `plugin.json`: the manifest 3DHeat's Games page reads to know what this tool does, which games it is

@@ -14,7 +14,7 @@ import struct
 import numpy as np
 import pytest
 
-from heat3d_ext_acrally.acrally import Placement, find_paks, list_stages, read_stage, rotator_matrix, texture_volume, transform
+from heat3d_ext_acrally.acrally import Placement, find_paks, list_stages, open_packages, read_stage, rotator_matrix, texture_volume, transform
 from heat3d_ext_acrally.acrallycourse import (
     _levels,
     _score,
@@ -221,7 +221,7 @@ PAKS = find_paks()
 
 @pytest.fixture(scope="module")
 def packages():
-    return Packages(Store(PAKS))
+    return open_packages(Store(PAKS))
 
 
 @pytest.mark.skipif(PAKS is None, reason="Assetto Corsa Rally is not installed")

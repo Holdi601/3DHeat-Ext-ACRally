@@ -7,8 +7,9 @@ as IoStore containers, none of them encrypted. A stage is a World Partition
 map: `Levels/<Stage>.umap`, which places the distant terrain, and cooked cells
 under `Levels/<Stage>/_Generated_/`, which place everything else. There is no
 landscape: the ground is static meshes, the stage cut into 175 m tiles split
-into road (`SM_<Stage>TrackNNNN_Road_k`) and terrain (`..._Terrain_k`), and the
-far ground as 2 km tiles (`MeshesTerrain`).
+into road (`SM_<Stage>TrackNNNN_Road_k`) and terrain (`..._Terrain_k`), in the
+environment's `GeneratedSplits/` (the ice school: `MeshesTrack/`), and the far
+ground as 2 km tiles (`MeshesTerrain`).
 
 What places a mesh is a `StaticMeshComponent`: its mesh, and its transform -
 `RelativeLocation`, `RelativeRotation`, `RelativeScale3D` - relative to the
@@ -53,6 +54,20 @@ _INSTANCED = (
 #: Meshes that are never seen: the invisible walls that put a car back on
 #: the stage, and collision proxies.
 _NEVER_DRAWN = re.compile(r"respawnwall|collision|blocker|invisible|/hlod/|_hlod", re.I)
+
+
+def open_packages(store) -> Packages:
+    """
+    The install's packages, `/Game/...` names mapped onto the game's own Content folder (`acr/Content`):
+    the containers list plugin Content folders too, which must never be taken for it.
+    """
+    mount = ""
+    for path in store.files:
+        at = path.find("/acr/content/")
+        if at >= 0:
+            mount = path[: at + len("/acr/content/")]
+            break
+    return Packages(store, mount=mount)
 
 
 def find_paks(extra: tuple[str | Path, ...] = (), *, defaults: bool = True) -> Path | None:
@@ -106,6 +121,19 @@ class Stage:
         self.unread[reason] = self.unread.get(reason, 0) + 1
 
 
+#: Levels with a few track tiles that are no stage: the main menu's backdrop, the service parks.
+_NOT_STAGES = re.compile(r"mainmenu|servicepark|limbo|dedicatedserver", re.I)
+
+
+def is_track_tile(path: str) -> bool:
+    """
+    A stage's own road-and-verge tile: in `MeshesTrack/` (the ice school) or, in
+    the stages, `GeneratedSplits/` (`SM_<Stage>TrackNNNN_Road_k`, `..._Terrain_k`).
+    """
+    path = path.lower()
+    return "/meshestrack/" in path or ("/generatedsplits/" in path and "track" in path.rsplit("/", 1)[-1])
+
+
 def list_stages(packages: Packages) -> list[str]:
     """
     Every level that is a stage, by its map name: one whose environment
@@ -115,14 +143,14 @@ def list_stages(packages: Packages) -> list[str]:
     with_tracks = {
         p.split("/content/environments/")[1].split("/")[0]
         for p in packages.store.files
-        if "/meshestrack/" in p and "/content/environments/" in p
+        if is_track_tile(p) and "/content/environments/" in p
     }
     stages = []
     for path in packages.store.files:
         if not path.endswith(".umap") or "/content/levels/" not in path or "/_generated_/" in path:
             continue
         name = path.rsplit("/", 1)[-1][:-5]
-        if name in with_tracks:
+        if name in with_tracks and not _NOT_STAGES.search(name):
             stages.append(packages.store.names.get(path, path).rsplit("/", 1)[-1][:-5])
     return sorted(stages, key=str.lower)
 

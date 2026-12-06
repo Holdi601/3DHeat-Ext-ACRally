@@ -43,13 +43,16 @@ def test_tasks_take_the_chosen_install(tmp_path, monkeypatch, capsys):
     argv = tasks["course"].argv({"lap": "run.csv"}, tmp_path / "levels")
     assert argv == ["heat3d-acrally-maps", "course", "run.csv", "--install", str(paks)]
     assert tasks["stages"].argv({}, tmp_path / "levels")[:2] == ["heat3d-acrally-maps", "stages"]
+    assert tasks["cars"].argv({}, tmp_path / "levels")[:4] == ["heat3d-acrally-maps", "cars", "-o", str(tmp_path / "levels" / "acrally" / "acrally.h3dcars")]
+    assert tasks["catalogue"].argv({}, tmp_path / "levels")[:2] == ["heat3d-acrally-maps", "catalogue"]
     for t in spec.tasks:
         assert t.argv({i.key: "x" for i in t.inputs}, tmp_path)[0] in spec.tools
 
 
-def test_status_has_no_maps_and_extract_says_so(capsys):
+def test_without_an_install_there_is_nothing_to_extract(capsys, monkeypatch):
     spec = standalone_spec.SPEC
-    assert not spec.has_maps()
+    assert spec.has_maps() and spec.has_content()
+    monkeypatch.setattr(spec.games[0], "find", lambda given=None: None)
     assert entry.main(spec, ["status", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["id"] == "heat3d-acrally" and doc["games"][0]["maps"] == []

@@ -11,14 +11,19 @@ The other pages explain each command step by step.
 ## `heat3d-acrally-maps`
 
 ```text
-usage: heat3d-acrally-maps [-h] [--version] {course,stages,identify} ...
+usage: heat3d-acrally-maps [-h] [--version]
+                           {course,extract,cars,catalogue,stages,identify} ...
 
 Assetto Corsa Rally stages from your own install as 3DHeat courses
 
 positional arguments:
-  {course,stages,identify}
+  {course,extract,cars,catalogue,stages,identify}
     course              export the stage around an Assetto Corsa Rally lap, working
                         out the stage
+    extract             export whole stages from the install alone (no run needed)
+    cars                every car in its own shape at its true size, as a car file for
+                        the viewer
+    catalogue           the game's cars and stages as a catalogue
     stages              where Assetto Corsa Rally is, and every stage it has
     identify            say whether a file is one of Assetto Corsa Rally's containers
 
@@ -28,6 +33,45 @@ options:
 
 It reads the files of your own install; the courses stay on your machine. Oodle-
 compressed blocks need the Oodle library already on your machine (HEAT3D_OODLE).
+```
+
+## `extract`
+
+```text
+usage: heat3d-acrally-maps extract [-h] [--texture-size {2048,1024,512}]
+                                   [--no-textures]
+                                   [--season {summer,autumn,winter,spring}]
+                                   [--no-placed] [--trees]
+                                   [--detail-budget DETAIL_BUDGET] [-o OUT]
+                                   [--margin MARGIN] [--install INSTALL]
+                                   [stages ...]
+
+positional arguments:
+  stages                stages as `stages` lists them (default: every stage)
+
+options:
+  -h, --help            show this help message and exit
+  --texture-size {2048,1024,512}
+                        ground texture per 512 m tile, in pixels (2048 = 25 cm a
+                        pixel)
+  --no-textures         flat colours only: a far smaller file, and no ground detail
+  --season {summer,autumn,winter,spring}
+                        Forza only; accepted and ignored here
+  --no-placed           the stage's ground only: leave out kerbs, barriers, signs,
+                        rocks and buildings
+  --trees               also place trees and bushes, the forests included (many
+                        triangles, and they hide the road)
+  --detail-budget DETAIL_BUDGET
+                        a ceiling on triangles for everything placed; the costliest
+                        models drop to coarser levels of detail until it fits, and
+                        past that the furthest copies are left out (default: enough to
+                        keep every copy, and at least 1,500,000; kerbs always stay at
+                        full detail)
+  -o, --out OUT         the folder to write <Stage>.glb and .course.json into (default
+                        $HEAT3D_LEVELS/acrally/courses)
+  --margin MARGIN       metres of ground to keep either side of the road (default 80)
+  --install INSTALL     the game's folder, or its Content\Paks, if it is not in a
+                        Steam library
 ```
 
 ## `course`
@@ -45,7 +89,8 @@ usage: heat3d-acrally-maps course [-h] [--texture-size {2048,1024,512}]
 
 positional arguments:
   lap                   a lap: a file written by heat3d_capture, a lap folder, or a
-                        .csv with the lap's positions
+                        .csv with the lap's positions; or a stage's name for the whole
+                        stage
 
 options:
   -h, --help            show this help message and exit
@@ -77,6 +122,32 @@ options:
                         be found from the lap
   --install INSTALL     the game's folder, or its Content\Paks, if it is not in a
                         Steam library
+```
+
+## `cars`
+
+```text
+usage: heat3d-acrally-maps cars [-h] [-o OUT] [--only [ONLY ...]] [--install INSTALL]
+
+options:
+  -h, --help         show this help message and exit
+  -o, --out OUT      the .h3dcars file (default
+                     $HEAT3D_LEVELS/acrally/acrally.h3dcars)
+  --only [ONLY ...]  only these cars (their folder names)
+  --install INSTALL  the game's folder, or its Content\Paks, if it is not in a Steam
+                     library
+```
+
+## `catalogue`
+
+```text
+usage: heat3d-acrally-maps catalogue [-h] [-o OUT] [--install INSTALL]
+
+options:
+  -h, --help         show this help message and exit
+  -o, --out OUT      the .json file (default $HEAT3D_LEVELS/acrally/catalogue.json)
+  --install INSTALL  the game's folder, or its Content\Paks, if it is not in a Steam
+                     library
 ```
 
 ## `stages`

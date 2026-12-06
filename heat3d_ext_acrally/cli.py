@@ -1,5 +1,8 @@
 """
-heat3d-acrally-maps course <lap> [-o file.glb]   the stage around an Assetto Corsa Rally lap, as a 3DHeat course
+heat3d-acrally-maps extract [STAGE...] [-o DIR]  whole stages, no run needed: road, ground, barriers, routes
+heat3d-acrally-maps course <lap|stage> [-o file.glb]  the stage around a lap, or (a stage's name) the whole stage
+heat3d-acrally-maps cars [-o file.h3dcars]       every car in its own shape at its true size, for the viewer
+heat3d-acrally-maps catalogue [-o file.json]     the game's cars (make, model, class, year, drivetrain) and stages
 heat3d-acrally-maps stages [--install FOLDER]    where the game is, and the stages it has
 heat3d-acrally-maps identify <path>              an Assetto Corsa Rally IoStore container
 
@@ -87,11 +90,116 @@ def _stage_names(paks: Path) -> tuple[list[str] | None, str | None]:
     return list_stages(SimpleNamespace(store=store)), None
 
 
+def _packages(args):
+    """The install's packages, or (None, exit status) with the reason said."""
+    from heat3d_gamefiles.iostore import IoStoreError, Store
+    from .acrally import open_packages
+
+    paks = _paks(args.install)
+    if paks is None:
+        print(_no_install(args.install), file=sys.stderr)
+        return None, 2
+    try:
+        return open_packages(Store(paks)), 0
+    except IoStoreError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return None, 1
+
+
+def _extract(args) -> int:
+    """Whole stages from the install alone: each into `<out>/<Stage>.glb` and `.course.json`."""
+    from heat3d_gamefiles import levelshome
+    from heat3d_gamefiles.oodle import OodleUnavailable
+
+    from .acrallycourse import export_stage
+
+    paks = _paks(args.install)
+    if paks is None:
+        print(_no_install(args.install), file=sys.stderr)
+        return 2
+    names, reason = _stage_names(paks)
+    if names is None:
+        print(f"{PROG}: {reason}", file=sys.stderr)
+        return 1
+    wanted = args.stages or names
+    unknown = [w for w in wanted if not any(w.lower() == n.lower() for n in names)]
+    if unknown:
+        print(f"{PROG}: no stage called {', '.join(map(repr, unknown))}; there are: {', '.join(names)}", file=sys.stderr)
+        return 2
+    folder = args.out or levelshome.home("acrally", "courses") or Path(".")
+    worst = 0
+    for want in wanted:
+        stage = next(n for n in names if n.lower() == want.lower())
+        print(f"{stage}:")
+        try:
+            code = export_stage(stage, Path(folder) / f"{stage}.glb", args, paks=paks)
+        except OodleUnavailable as exc:
+            print(f"{PROG}: {str(exc).splitlines()[0]} Set HEAT3D_OODLE to an oo2core_*.dll on this machine.", file=sys.stderr)
+            return 2
+        worst = max(worst, code)
+    return worst
+
+
+def _cars(args) -> int:
+    from heat3d_gamefiles import levelshome
+
+    from .cars import build_pack
+
+    packages, code = _packages(args)
+    if packages is None:
+        return code
+    out = args.out or levelshome.default("acrally.h3dcars", "acrally")
+    result = build_pack(packages, Path(out), only=args.only or None)
+    return 0 if result["cars"] else 1
+
+
+def _catalogue(args) -> int:
+    import json
+
+    from heat3d_gamefiles import levelshome
+
+    from .acrally import list_stages, stage_packages
+    from .baked import PHYSICS_FRAME, gates
+    from .catalogue import catalogue
+    from .splines import route_card, routes
+
+    packages, code = _packages(args)
+    if packages is None:
+        return code
+    known = list_stages(packages)
+    lengths = {}
+    for stage in known:
+        # A stage's length: its forward run's, start to finish, as the course card gives it.
+        paths = stage_packages(packages, stage)
+        cards = [route_card(r, PHYSICS_FRAME, gates(packages, paths)) for r in routes(packages, paths)]
+        if cards:
+            lengths[stage] = next((c for c in cards if c["direction"] == "forward"), cards[0])["stageLength"]
+    doc = catalogue(packages, extractor=__version__, known=known, lengths=lengths)
+    for car in doc["cars"]:
+        # The car file's key: the car's asset folder (what the static page says is not known yet).
+        car["row"], car["id"] = car["id"], car.get("folder") or car["id"]
+    out = Path(args.out or levelshome.default("catalogue.json", "acrally"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"wrote {out}: {len(doc['cars'])} cars, {len(doc['stages'])} stages")
+    return 0 if doc["cars"] or doc["stages"] else 1
+
+
 def _course(args) -> int:
     """An AC Rally lap in, the stage around it out: the stage and the frame are found from the lap."""
     from heat3d_gamefiles import levelshome
     from heat3d_gamefiles.lapinput import UnreadableLap, read
 
+    if not Path(args.lap).exists():
+        # A stage's name instead of a lap: the whole stage.
+        paks = _paks(args.install)
+        names, _ = _stage_names(paks) if paks is not None else (None, None)
+        if names and any(args.lap.lower() == n.lower() for n in names):
+            stage = next(n for n in names if n.lower() == args.lap.lower())
+            from .acrallycourse import export_stage
+
+            target = args.out or levelshome.default(f"{stage}.glb", "acrally", "courses")
+            return export_stage(stage, Path(target), args, paks=paks)
     try:
         driven = read(args.lap)
     except UnreadableLap as exc:
@@ -278,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     _export_options(p)
     p.add_argument(
         "lap",
-        help="a lap: a file written by heat3d_capture, a lap folder, or a .csv with the lap's positions",
+        help="a lap: a file written by heat3d_capture, a lap folder, or a .csv with the lap's positions; or a stage's name for the whole stage",
     )
     p.add_argument(
         "-o",
@@ -315,6 +423,26 @@ def main(argv: list[str] | None = None) -> int:
         help="the game's folder, or its Content\\Paks, if it is not in a Steam library",
     )
     p.set_defaults(run=_course)
+
+    p = sub.add_parser("extract", help="export whole stages from the install alone (no run needed)")
+    _export_options(p)
+    p.add_argument("stages", nargs="*", help="stages as `stages` lists them (default: every stage)")
+    p.add_argument("-o", "--out", type=Path, default=None,
+                   help="the folder to write <Stage>.glb and .course.json into (default $HEAT3D_LEVELS/acrally/courses)")
+    p.add_argument("--margin", type=float, default=80.0, help="metres of ground to keep either side of the road (default 80)")
+    p.add_argument("--install", type=Path, default=None, help="the game's folder, or its Content\\Paks, if it is not in a Steam library")
+    p.set_defaults(run=_extract)
+
+    p = sub.add_parser("cars", help="every car in its own shape at its true size, as a car file for the viewer")
+    p.add_argument("-o", "--out", type=Path, default=None, help="the .h3dcars file (default $HEAT3D_LEVELS/acrally/acrally.h3dcars)")
+    p.add_argument("--only", nargs="*", default=None, help="only these cars (their folder names)")
+    p.add_argument("--install", type=Path, default=None, help="the game's folder, or its Content\\Paks, if it is not in a Steam library")
+    p.set_defaults(run=_cars)
+
+    p = sub.add_parser("catalogue", help="the game's cars and stages as a catalogue")
+    p.add_argument("-o", "--out", type=Path, default=None, help="the .json file (default $HEAT3D_LEVELS/acrally/catalogue.json)")
+    p.add_argument("--install", type=Path, default=None, help="the game's folder, or its Content\\Paks, if it is not in a Steam library")
+    p.set_defaults(run=_catalogue)
 
     p = sub.add_parser("stages", help="where Assetto Corsa Rally is, and every stage it has")
     p.add_argument("--install", type=Path, default=None, help="the game's folder, or its Content\\Paks, if it is not in a Steam library")

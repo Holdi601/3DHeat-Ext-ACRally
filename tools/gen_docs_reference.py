@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "cli-reference.md"
 COMMAND = "heat3d-acrally-maps"
-VERBS = ["course", "stages", "identify"]
+VERBS = ["extract", "course", "cars", "catalogue", "stages", "identify"]
 
 
 def run(args):

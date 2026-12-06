@@ -10,7 +10,7 @@ heat3d-acrally-maps stages [--install FOLDER]
 ```
 
 prints where Assetto Corsa Rally's containers are and every stage they hold,
-by the map name `course --level` takes. Run it first: when it lists stages and
+by the map name `course --level`, `course <Stage>` and [`extract`](extract.md) take. Run it first: when it lists stages and
 exits with 0, [`course`](course-assetto-corsa-rally.md) has the game it needs.
 
 ```text
@@ -21,8 +21,9 @@ Assetto Corsa Rally at C:\Program Files (x86)\Steam\steamapps\common\Assetto Cor
 ```
 
 A level counts as a stage when its environment folder,
-`Content\Environments\<Stage>\`, has a `MeshesTrack` folder (the stage's road
-tiles); menus and other levels are left out.
+`Content\Environments\<Stage>\`, has its road tiles (`SM_<Stage>TrackNNNN_...`
+in `GeneratedSplits`, or a `MeshesTrack` folder); the menus, service parks and
+other levels are left out.
 
 ## Where the game is looked for
 
