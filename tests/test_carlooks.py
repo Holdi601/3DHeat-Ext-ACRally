@@ -54,7 +54,7 @@ def test_sections_chain_from_the_first_face_to_the_last():
 
 
 def test_uvs_and_normals_after_the_positions():
-    n, channels = 3, 2
+    n, channels = 3, 3
     tangents = np.zeros((n, 2, 4), "<i2")
     tangents[:, 0, 0] = 32767  # tangent along x
     tangents[:, 1, 2] = 32767  # normal along z
@@ -63,6 +63,7 @@ def test_uvs_and_normals_after_the_positions():
             + struct.pack("<ii", 16, n) + tangents.tobytes() + struct.pack("<ii", 8, n * channels) + uv.tobytes())
     found = carlooks.skeletal_attributes(data, position_end=10, vertices=n)
     assert found.uvs == pytest.approx(uv[:, 0, :])
+    assert found.livery == pytest.approx(uv[:, carlooks.LIVERY_UV, :])  # the livery's own channel
     assert found.normals == pytest.approx(np.tile([0.0, 0.0, 1.0], (n, 1)))
     assert carlooks.skeletal_attributes(data, position_end=10, vertices=4).uvs is None
 
@@ -139,6 +140,11 @@ class _Looks:
                 "/Game/M/MI_Decals", "/Game/M/M_CarDecals",
                 {"AlbedoTexture": "/Game/T/T_Decal", "OpacityRoughnessMetallicTexture": "/Game/T/T_DecalORM",
                  "NormalAOTexture": "/Game/T/T_DecalN"}),
+            "/Game/M/MI_DecalsPainted": carlooks.MaterialParams(
+                "/Game/M/MI_DecalsPainted", "/Game/M/M_CarDecals",
+                {"AlbedoTexture": "/Game/T/T_Livery", "OpacityRoughnessMetallicTexture": "/Game/T/T_DecalORM",
+                 "NormalAOTexture": "/Game/T/T_DecalN"},
+                vectors={"VehicleBaseCoat_AlbedoColor": (1.0, 0.0, 0.0, 1.0)}, switches={"AlbedoAsLiveryTexture": True}),
             "/Game/M/MI_Glass": carlooks.MaterialParams(
                 "/Game/M/MI_Glass", "/Game/M/M_CarExternalGlass", vectors={"TransmissionColor": (0.2, 0.2, 0.25, 1.0)}),
         }
@@ -167,15 +173,17 @@ def _shape(looks):
     centres = np.array([[80.0, 130.0, 33.0], [-80.0, 130.0, 33.0], [80.0, -130.0, 33.0], [-80.0, -130.0, 33.0]])
     v, f = _box((-90.0, -200.0, 10.0), (90.0, 200.0, 140.0))
     uv = np.stack([np.linspace(0, 1, len(v)), np.linspace(1, 0, len(v))], axis=1).astype(np.float32)
-    body = cars.MeshIn("/Game/V/SK_Body", v, f, uvs=uv, slots=["/Game/M/MI_Paint", "/Game/M/MI_Decals", "/Game/M/MI_Glass"],
-                       slot_of=np.array([0] * 8 + [1] * 2 + [2] * 2))
+    livery = (uv[:, ::-1] * 0.5).astype(np.float32)
+    body = cars.MeshIn("/Game/V/SK_Body", v, f, uvs=uv, livery_uvs=livery,
+                       slots=["/Game/M/MI_Paint", "/Game/M/MI_Decals", "/Game/M/MI_DecalsPainted", "/Game/M/MI_Glass"],
+                       slot_of=np.array([0] * 7 + [2] + [1] * 2 + [3] * 2))
     tyre, tf = _box((-11.0, -33.0, -33.0), (11.0, 33.0, 33.0))
-    return cars.build_shape([body], [("/Game/VehiclesShared/Tires/T/SM_T", tyre, tf)], centres, 33.0, looks=looks), uv
+    return cars.build_shape([body], [("/Game/VehiclesShared/Tires/T/SM_T", tyre, tf)], centres, 33.0, looks=looks), uv, livery
 
 
 def test_the_textured_car_file():
     looks = _Looks()
-    shape, uv = _shape(looks)
+    shape, uv, livery = _shape(looks)
     assert shape is not None
     cards = [{"id": f"ExampleRallyCar{k}", "name": f"Example {k}", "make": "Example", "model": str(k), "year": 2021} for k in (1, 2)]
     with tempfile.TemporaryDirectory() as tmp:
@@ -200,9 +208,12 @@ def test_the_textured_car_file():
     paint = by_name["MI_Paint"]
     assert paint["kind"] == "paint" and first["images"][paint["texture"]]["mime"] == "image/jpeg"
     assert paint["colour"] == pytest.approx([1.0, 0.5, 0.5], abs=0.02)  # half white livery, half red coat
-    assert paint["roughness"] == pytest.approx(0.3)
+    assert paint["roughness"] == pytest.approx(0.3) and paint["uvSet"] == 1  # the livery's UVs
     decal = by_name["MI_Decals"]
-    assert decal["kind"] == "decal" and decal["alphaMode"] == "MASK" and decal["doubleSided"]
+    assert decal["kind"] == "decal" and decal["alphaMode"] == "MASK" and decal["doubleSided"] and "uvSet" not in decal
+    painted = by_name["MI_DecalsPainted"]  # its albedo is the livery: drawn as the paint is, uncut
+    assert painted["uvSet"] == 1 and "alphaMode" not in painted and "normalTexture" not in painted
+    assert painted["texture"] == paint["texture"]
     assert first["images"][decal["texture"]]["mime"] == "image/png"
     assert "normalTexture" in decal and "mrTexture" in decal
     glass = by_name["MI_Glass"]
@@ -212,13 +223,16 @@ def test_the_textured_car_file():
     assert piece["uvAt"] % 4 == 0 and piece["normalAt"] >= 0
     got = np.frombuffer(blobs[0], "<f4", count=2 * piece["vertices"], offset=piece["uvAt"]).reshape(-1, 2)
     assert sorted(map(tuple, got.round(4))) == sorted(map(tuple, uv.round(4)))
-    assert all(p["uvAt"] == -1 for w in wheels for p in w["pieces"])  # the tyre has no UVs
+    assert piece["uv2At"] % 4 == 0
+    got2 = np.frombuffer(blobs[0], "<f4", count=2 * piece["vertices"], offset=piece["uv2At"]).reshape(-1, 2)
+    assert sorted(map(tuple, got2.round(4))) == sorted(map(tuple, livery.round(4)))
+    assert all(p["uvAt"] == -1 and p["uv2At"] == -1 for w in wheels for p in w["pieces"])  # the tyre has no UVs
     faces = sum(p["faces"] for p in body["pieces"])
     assert faces == 12 and sum(c for p in body["pieces"] for _, c in p["groups"]) == 12
 
 
 def test_without_looks_the_file_stays_version_2():
-    shape, _ = _shape(None)
+    shape, _, _ = _shape(None)
     card = {"id": "ExampleRallyCar", "name": "Example", "make": "Example", "model": "One", "year": 2021}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "example.h3dcars"
@@ -227,5 +241,5 @@ def test_without_looks_the_file_stays_version_2():
         header, _ = cars.read_pack(path)
     (entry,) = header["cars"]
     assert raw[:8] == b"H3DCARS2" and header["version"] == 2 and "images" not in entry
-    assert all("uvAt" not in p for part in entry["lods"][0]["parts"] for p in part["pieces"])
+    assert all("uvAt" not in p and "uv2At" not in p for part in entry["lods"][0]["parts"] for p in part["pieces"])
     assert all("texture" not in m for m in entry["materials"])

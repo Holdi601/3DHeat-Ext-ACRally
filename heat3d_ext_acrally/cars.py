@@ -260,6 +260,7 @@ class Piece:
     groups: list[tuple[int, int]]  # (material, face count)
     uvs: np.ndarray | None = None  # (n, 2), glTF v (0 at the image's top)
     normals: np.ndarray | None = None  # (n, 3) unit, car axes
+    livery_uvs: np.ndarray | None = None  # (n, 2), the channel the livery map is drawn with
 
 
 @dataclass
@@ -277,6 +278,7 @@ class MeshIn:
     slots: list = field(default_factory=list)
     slot_of: np.ndarray | None = None
     masters: dict = field(default_factory=dict)  # material instance -> its master material
+    livery_uvs: np.ndarray | None = None  # the UV channel the livery map is drawn with (`carlooks.LIVERY_UV`)
 
 
 def _mesh_in(m) -> MeshIn:
@@ -308,7 +310,7 @@ class Shape:
 
 
 def pieces(pos: np.ndarray, tri: np.ndarray, mat: np.ndarray, uv: np.ndarray | None = None,
-           nrm: np.ndarray | None = None) -> list[Piece]:
+           nrm: np.ndarray | None = None, uv2: np.ndarray | None = None) -> list[Piece]:
     """A part's triangles, sorted by material, cut into pieces of at most `MAX_PIECE` vertices each."""
     order = np.argsort(mat, kind="stable")
     tri, mat = tri[order], mat[order]
@@ -329,7 +331,8 @@ def pieces(pos: np.ndarray, tri: np.ndarray, mat: np.ndarray, uv: np.ndarray | N
         m = mat[start:end]
         runs = np.split(m, np.flatnonzero(np.diff(m)) + 1)
         out.append(Piece(pos[used], local.reshape(-1, 3).astype(np.uint32), [(int(r[0]), len(r)) for r in runs],
-                         None if uv is None else uv[used], None if nrm is None else nrm[used]))
+                         None if uv is None else uv[used], None if nrm is None else nrm[used],
+                         None if uv2 is None else uv2[used]))
         start = end
     return out
 
@@ -421,24 +424,31 @@ def build_shape(body: list, wheel_meshes: list, centres: np.ndarray, radius: flo
     mats = _Materials(looks)
 
     def gather(meshes: list[MeshIn], place) -> tuple:
-        pos, tri, mat, uv, nrm, base = [], [], [], [], [], 0
+        pos, tri, mat, uv, nrm, uv2, base = [], [], [], [], [], [], 0
         with_uv = all(m.uvs is not None for m in meshes)
+        with_uv2 = any(m.livery_uvs is not None for m in meshes)
         with_nrm = looks is not None or all(m.normals is not None for m in meshes)
         for m in meshes:
             p, n = place(m)
             local = frame.local(p)
-            # Unreal's front faces wind clockwise; glTF's (and the viewer's) anticlockwise.
-            faces = np.asarray(m.faces)[:, ::-1]
+            # Faces keep the game's winding, as in every car file: the car's axes (x right, y up, z forward)
+            # are left-handed, like the game's, so front faces stay clockwise in them.
+            faces = np.asarray(m.faces)
             pos.append(local)
             tri.append(faces + base)
             mat.append(mats.faces_of(m) if looks is not None else np.full(len(m.faces), mats.of(part_kind(m.name)), dtype=np.int32))
             if with_uv:
                 uv.append(np.asarray(m.uvs, dtype=np.float32))
+            if with_uv2:
+                # A mesh without a livery channel lends its first one.
+                own = m.livery_uvs if m.livery_uvs is not None else m.uvs
+                uv2.append(np.asarray(own, dtype=np.float32) if own is not None else np.zeros((len(m.positions), 2), np.float32))
             if with_nrm:
-                nrm.append((frame.turn(n) if n is not None else _face_normals(local, faces)).astype(np.float32))
+                nrm.append((frame.turn(n) if n is not None else _face_normals(local, faces[:, ::-1])).astype(np.float32))
             base += len(m.positions)
         return (np.concatenate(pos), np.concatenate(tri), np.concatenate(mat),
-                np.concatenate(uv) if with_uv else None, np.concatenate(nrm) if with_nrm else None)
+                np.concatenate(uv) if with_uv else None, np.concatenate(nrm) if with_nrm else None,
+                np.concatenate(uv2) if with_uv2 else None)
 
     parts = [Part("body", "body", [0.0, 0.0, 0.0], pieces(*gather(body, lambda m: (m.positions, m.normals))))]
     # The right-hand wheels are the left-hand ones turned half round about the vertical.
@@ -586,7 +596,14 @@ def _skeletal_look(lod, held, looks) -> tuple:
                 slot_of[sec.first_face : sec.first_face + sec.faces] = sec.slot
         elif len(slots) == 1:
             slot_of = np.zeros(len(lod.faces), dtype=np.int32)
-    return attrs.uvs, attrs.normals, slots, slot_of
+    return attrs.uvs, attrs.normals, slots, slot_of, attrs.livery
+
+
+def _livery_channel(lod) -> np.ndarray | None:
+    from .carlooks import LIVERY_UV
+
+    table = getattr(lod, "channels", None)
+    return table[:, LIVERY_UV, :].astype(np.float32) if table is not None and table.shape[1] > LIVERY_UV else None
 
 
 def _static_look(packages, lod, name: str, looks) -> tuple:
@@ -623,17 +640,17 @@ def read_car(packages, shelf, folder: str, *, looks=None) -> tuple[Shape | None,
             lod, held = _skeletal(packages, name)
             own = reference_pose(held[1], held[0].names) if held else {}
             if lod is not None:
-                uvs, normals, slots, slot_of = _skeletal_look(lod, held, looks) if held else (None, None, [], None)
+                uvs, normals, slots, slot_of, livery = _skeletal_look(lod, held, looks) if held else (None, None, [], None, None)
                 positions = place_panel(lod.positions.astype(np.float64), own, seats)
                 if normals is not None:
                     normals = place_panel(normals.astype(np.float64), own, seats, directions=True)
-                body.append(MeshIn(name, positions, lod.faces, uvs, normals, slots, slot_of))
+                body.append(MeshIn(name, positions, lod.faces, uvs, normals, slots, slot_of, livery_uvs=livery))
         else:
             lod = _static(packages, shelf, name)
             if lod is not None:
                 p = lod.positions.astype(np.float64)
                 slots, slot_of = _static_look(packages, lod, name, looks)
-                body.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of))
+                body.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of, livery_uvs=_livery_channel(lod)))
     if not body:
         return None, "no body mesh could be read"
     if found.suspension is None:
@@ -650,7 +667,7 @@ def read_car(packages, shelf, folder: str, *, looks=None) -> tuple[Shape | None,
             continue
         p = lod.positions.astype(np.float64)
         slots, slot_of = _static_look(packages, lod, name, looks)
-        wheel.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of))
+        wheel.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of, livery_uvs=_livery_channel(lod)))
         if name == found.tyre:
             radius = float(np.abs(p[:, 1:]).max())
     if looks is None:
@@ -663,10 +680,12 @@ def read_car(packages, shelf, folder: str, *, looks=None) -> tuple[Shape | None,
 # ------------------------------------------------------------------ the file
 
 
-def car_blob(s: Shape, *, textured: bool = False) -> tuple[bytes, list[dict]]:
+def car_blob(s: Shape, *, textured: bool = False, second: set[int] = frozenset()) -> tuple[bytes, list[dict]]:
     """
     A car's buffers and its level as the header describes it: int16 millimetre vertices, int8 normals,
-    16-bit faces and - `textured` - float32 UVs (4-aligned, `uvAt`; -1 where a piece has none).
+    16-bit faces and - `textured` - float32 UVs (4-aligned, `uvAt`; -1 where a piece has none) and,
+    where a piece has faces of a material in `second` (drawn with `uvSet` 1), the livery's UVs
+    (`uv2At`, the same layout; -1 elsewhere).
     """
     data = bytearray()
 
@@ -691,6 +710,9 @@ def car_blob(s: Shape, *, textured: bool = False) -> tuple[bytes, list[dict]]:
             if textured:
                 ok = p.uvs is not None and np.isfinite(p.uvs).all()
                 piece["uvAt"] = put(np.ascontiguousarray(p.uvs, dtype="<f4").tobytes(), 4) if ok else -1
+                own = p.livery_uvs if p.livery_uvs is not None else p.uvs
+                needed = any(g[0] in second for g in p.groups) and own is not None and np.isfinite(own).all()
+                piece["uv2At"] = put(np.ascontiguousarray(own, dtype="<f4").tobytes(), 4) if needed else -1
             pcs.append(piece)
         entry = {"name": part.name, "role": part.role, "pivot": part.pivot, "pieces": pcs}
         if part.wheel is not None:
@@ -731,7 +753,8 @@ def pack(cars: list[tuple[dict, Shape]], path, *, source: str = "acrally", looks
     width, height}]`, `at` from the file's start, outside any gzip); its materials name them by index:
     `texture` (base colour; on paint the car's livery as the game stores it), `normalTexture` (tangent
     space, green up), `mrTexture` (G roughness, B metal), with `alphaMode`, `alphaCutoff`,
-    `doubleSided`, `roughness`, `metallic`.
+    `doubleSided`, `roughness`, `metallic`. A material with `uvSet: 1` (the livery) is drawn with the
+    pieces' second UVs (`uv2At`).
     """
     import hashlib
     from pathlib import Path
@@ -739,11 +762,12 @@ def pack(cars: list[tuple[dict, Shape]], path, *, source: str = "acrally", looks
     textured = looks is not None
     blobs, entries, car_images = [], [], []
     for card, s in cars:
-        raw, lods = car_blob(s, textured=textured)
+        materials, images = dressed_materials(s, looks) if textured else ([{k: v for k, v in m.items() if not k.startswith("_")} for m in s.materials], [])
+        second = {k for k, m in enumerate(materials) if m.get("uvSet") == 1}
+        raw, lods = car_blob(s, textured=textured, second=second)
         blob = gzip.compress(raw, compresslevel=6)
         blobs.append(blob)
         aliases = sorted({a for a in (card.get("row"), card.get("name")) if a and a != card["id"]})
-        materials, images = dressed_materials(s, looks) if textured else ([{k: v for k, v in m.items() if not k.startswith("_")} for m in s.materials], [])
         if textured:
             looks.forget()
         car_images.append(images)

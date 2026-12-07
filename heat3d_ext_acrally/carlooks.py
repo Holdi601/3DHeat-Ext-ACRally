@@ -46,6 +46,8 @@ import numpy as np
 
 #: Bytes per entry of a mesh's material array.
 SLOT_SIZE = 44
+#: The UV channel the car paint's livery map is drawn with (channel 0 holds the panels' details and decals).
+LIVERY_UV = 2
 
 
 # ------------------------------------------------------------------ material slots
@@ -157,6 +159,7 @@ def skeletal_sections(data: bytes, faces: int, before: int, slots: int) -> list[
 class Attributes:
     uvs: np.ndarray | None  # (n, 2) float32, first channel
     normals: np.ndarray | None  # (n, 3) float32, the mesh's space
+    livery: np.ndarray | None = None  # (n, 2) float32, the livery's channel (`LIVERY_UV`), where there is one
 
 
 def skeletal_attributes(data: bytes, position_end: int, vertices: int) -> Attributes:
@@ -173,11 +176,13 @@ def skeletal_attributes(data: bytes, position_end: int, vertices: int) -> Attrib
         at += t_size * t_count
         u_size, u_count = struct.unpack_from("<ii", data, at)
         at += 8
-        uv = None
+        uv = livery = None
         width = 8 if full else 4
         if u_size == width and u_count == vertices * channels and at + u_size * u_count <= len(data):
             table = np.frombuffer(data, "<f4" if full else "<f2", count=u_count * 2, offset=at).reshape(vertices, channels, 2)
             uv = table[:, 0, :].astype(np.float32)
+            if channels > LIVERY_UV:
+                livery = table[:, LIVERY_UV, :].astype(np.float32)
         normals = None
         if t_count == vertices and t_size in (8, 16):
             kind, scale = ("<i2", 32767.0) if t_size == 16 else ("i1", 127.0)
@@ -185,7 +190,7 @@ def skeletal_attributes(data: bytes, position_end: int, vertices: int) -> Attrib
             normals = packed[:, 1, :3]
             length = np.linalg.norm(normals, axis=1, keepdims=True)
             normals = np.where(length > 1e-6, normals / np.maximum(length, 1e-6), 0.0).astype(np.float32)
-        return Attributes(uv, normals)
+        return Attributes(uv, normals, livery)
     except (struct.error, ValueError):
         return Attributes(None, None)
 
@@ -490,16 +495,19 @@ class Look:
     colour: tuple[float, float, float] | None = None  # sRGB 0-1
     roughness: float | None = None
     metallic: float | None = None
+    uv_set: int = 0  # 1: the base image is in the livery's UVs (`LIVERY_UV`), and the material has no other maps
 
 
 def look_of(looks: Looks, params: MaterialParams, master: str, kind: str, base_size: int, detail_size: int) -> Look:
     """
     A material's look from its instance's parameters, by its master material's family:
 
-    - car paint: the base coat's colour, under the car's livery map (its alpha: where the livery covers the
-      coat) and, on a wheel, over the part's own albedo where its coat mask says so;
+    - car paint: the base coat's colour under the car's livery map (its alpha: where the livery covers the
+      coat), in the livery's UVs (`uv_set` 1); on a wheel, the part's own albedo over the coat where its
+      coat mask says so (in the first UVs; wheels carry no livery);
     - decals and details: their albedo map, cut out where their opacity channel (R of the
-      opacity-roughness-metallic map) is low; painted decals take the livery over the base coat;
+      opacity-roughness-metallic map) is low; a painted decal (its albedo is the livery) is the livery
+      over the base coat in the livery's UVs, uncut - it lies on paint that shows the same;
     - lamps: their albedo map; tyres: their colour and normal map;
     - everything else (metal, plastic, rubber, leather, fabric, grilles, radiators, glass): its colour and
       constants - their maps are small patterns repeated across the part, not painted onto it.
@@ -557,17 +565,25 @@ def look_of(looks: Looks, params: MaterialParams, master: str, kind: str, base_s
     orm_key = "OpacityRoughnessMetallicTexture" if "OpacityRoughnessMetallicTexture" in t else "ORMTexture"
     if "carpaint" in m:
         wheel = s.get("IsWheel", 0.0) > 0 or _usable(t.get("VehicleCoat_MaskTexture"))
-        livery = tex("VehicleLivery_AlbedoMask", base_size) if params.switches.get("VehicleLivery_Enable", True) else None
-        albedo = tex("VehicleBody_AlbedoTexture", base_size) if wheel else None
-        mask = tex("VehicleCoat_MaskTexture", base_size) if albedo is not None else None
-        out.base = over_coat(albedo, livery, mask)
+        if wheel:
+            albedo = tex("VehicleBody_AlbedoTexture", base_size)
+            mask = tex("VehicleCoat_MaskTexture", base_size) if albedo is not None else None
+            out.base = over_coat(albedo, None, mask)
+        elif params.switches.get("VehicleLivery_Enable", True):
+            out.base = over_coat(None, tex("VehicleLivery_AlbedoMask", base_size), None)
+            if out.base is not None:
+                out.uv_set = 1
         if wheel and _usable(t.get("VehicleBody_NMRTexture")):
             out.normal = tex("VehicleBody_NMRTexture", detail_size)
     elif "cardecals" in m or "cardetails" in m:
         albedo = tex("AlbedoTexture", base_size)
-        if albedo is not None and "VehicleBaseCoat_AlbedoColor" in v and "livery" in t["AlbedoTexture"].lower():
-            albedo = over_coat(None, albedo, None)
-        if albedo is not None:
+        painted = params.switches.get("AlbedoAsLiveryTexture")
+        if painted is None:
+            painted = "VehicleBaseCoat_AlbedoColor" in v and "livery" in (t.get("AlbedoTexture") or "").lower()
+        if albedo is not None and painted:
+            out.base = over_coat(None, albedo, None)
+            out.uv_set = 1
+        elif albedo is not None:
             orm = tex(orm_key, base_size)
             if orm is not None:
                 h, w = albedo.shape[:2]
@@ -577,8 +593,9 @@ def look_of(looks: Looks, params: MaterialParams, master: str, kind: str, base_s
                     albedo[:, :, 3] = cut
                     out.alpha = True
             out.base = albedo
-        out.normal = tex("NormalAOTexture", detail_size)
-        out.mr = tex(orm_key, detail_size)
+        if out.uv_set == 0:
+            out.normal = tex("NormalAOTexture", detail_size)
+            out.mr = tex(orm_key, detail_size)
     elif "lightbulb" in m:
         out.base = tex("AlbedoTexture", base_size)
         out.normal = tex("NormalTexture", detail_size)
@@ -675,6 +692,8 @@ def dress(materials: list[dict], looks: Looks, *, budget: int = BUDGET) -> Dress
                     f["normalTexture"] = add(look.normal, False, 90)
                 if look.mr is not None:
                     f["mrTexture"] = add(look.mr, False, 90)
+            if look.uv_set:
+                f["uvSet"] = look.uv_set
             if look.roughness is not None:
                 f["roughness"] = round(float(min(1.0, max(0.03, look.roughness))), 3)
             if look.metallic is not None:

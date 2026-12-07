@@ -7,9 +7,10 @@
   coat, decals and details cut out by their opacity, lamps, glass (see-through, both sides), tyres
   with their normal maps, and metal, plastic, rubber and the cockpit in their own colours and
   roughness. The images (JPEG, or PNG where alpha cuts the surface out) sit once in the file, however
-  many cars use them, within about 4 MB a car; pieces carry their UVs and normals.
+  many cars use them, within about 4 MB a car; pieces carry their UVs and normals. The livery is
+  drawn with the panels' own livery UVs (`uv2At`; the material says `uvSet: 1`), as the game draws it;
+  painted decals show the livery over the coat there too.
 - `cars --no-textures` writes version 2 as before (shapes and flat colours, far smaller).
-- Faces wind anticlockwise as glTF and the viewer expect (they were the wrong way round).
 - Lamps, mirrors and other parts on a one-bone skeleton sit where the body puts them instead of at
   the car's origin; add-on lamp pods the game hides by default are left out.
 

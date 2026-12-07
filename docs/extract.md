@@ -79,8 +79,9 @@ kind (paint, decal, glass, light, tail lamp, tyre, rim, trim, chrome,
 interior) and its look:
 
 - paint: the base coat's colour under the car's default livery (the livery
-  map's alpha says where it covers the coat); on a wheel, over the part's own
-  colour where its coat mask says so;
+  map's alpha says where it covers the coat), drawn with the panels' livery
+  UVs (a second set, `uv2At`; the material says `uvSet: 1`); on a wheel, the
+  part's own colour over the coat where its coat mask says so;
 - decals and details: their colour map, cut out where their opacity is low,
   with their normal and roughness/metal maps;
 - lamps: their colour, normal and roughness/metal maps; tyres: their normal
