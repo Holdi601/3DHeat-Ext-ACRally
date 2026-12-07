@@ -31,7 +31,7 @@ import gzip
 import json
 import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -39,6 +39,9 @@ from . import __version__
 
 MAGIC = b"H3DCARS2"
 FORMAT_VERSION = 2
+#: With textures (the default): images, UVs and the materials' maps (see `pack`).
+MAGIC_V3 = b"H3DCARS3"
+FORMAT_V3 = 3
 WHEELS = ("FL", "FR", "RL", "RR")
 #: Most vertices in one piece of a part: its triangles index them in 16 bits.
 MAX_PIECE = 65_000
@@ -98,7 +101,8 @@ def meshes_of(imports: list[str]) -> Meshes:
     def first(pattern: str) -> str | None:
         return next((p for p in sorted(imports) if re.search(pattern, p, re.I)), None)
 
-    body = sorted(p for p in imports if re.search(r"/Deformable/SK_[^/]+$", p, re.I))
+    # Auxiliary lamp pods are fitted for night stages only (and hang at the car's origin without their mount).
+    body = sorted(p for p in imports if re.search(r"/Deformable/SK_[^/]+$", p, re.I) and "auxlight" not in p.lower())
     glass = sorted(p for p in imports if re.search(r"/Static/S[KM]_ExtWindow[^/]*$", p, re.I) and "particles" not in p.lower())
     return Meshes(
         body=body,
@@ -123,7 +127,7 @@ def reference_pose(data: bytes, names: list[str]) -> dict[str, tuple[np.ndarray,
     """
     for at in range(0, len(data) - 16):
         (n,) = struct.unpack_from("<i", data, at)
-        if not 2 <= n <= 2000 or at + 8 + 12 * n + 80 * n > len(data):
+        if not 1 <= n <= 2000 or at + 8 + 12 * n + 80 * n > len(data):
             continue
         bones = []
         for k in range(n):
@@ -134,6 +138,9 @@ def reference_pose(data: bytes, names: list[str]) -> dict[str, tuple[np.ndarray,
         else:
             t = at + 4 + 12 * n
             if struct.unpack_from("<i", data, t)[0] != n:
+                continue
+            # A lone bone (a lamp's or a mirror's skeleton) is taken only by its name: `Root...`.
+            if n == 1 and not bones[0][0].startswith("Root"):
                 continue
             tr = np.frombuffer(data, "<f8", count=10 * n, offset=t + 4).reshape(n, 10)
             if not np.isfinite(tr).all():
@@ -181,7 +188,7 @@ def rotation_matrix(q: np.ndarray) -> np.ndarray:
     ])
 
 
-def place_panel(positions: np.ndarray, own: dict, frame_bones: dict) -> np.ndarray:
+def place_panel(positions: np.ndarray, own: dict, frame_bones: dict, *, directions: bool = False) -> np.ndarray:
     """
     A panel's vertices in the car's space. A panel's mesh is drawn about its own root bone (its
     skeleton's first, `Root_Hood`, say); the car's collision skin has a bone of that name where the
@@ -194,6 +201,8 @@ def place_panel(positions: np.ndarray, own: dict, frame_bones: dict) -> np.ndarr
         return positions
     q0, x0 = own[root]
     q1, x1 = frame_bones[root]
+    if directions:  # normals turn, and do not move
+        return positions @ rotation_matrix(q0).T @ rotation_matrix(q1)
     local = (positions - x0) @ rotation_matrix(q0).T  # undo the panel's own root
     return local @ rotation_matrix(q1) + x1
 
@@ -227,6 +236,11 @@ class Frame:
         d = (np.asarray(p, dtype=np.float64) - self.origin) / 100.0
         return np.c_[d @ self.right, d[:, 2], d @ self.forward]
 
+    def turn(self, n: np.ndarray) -> np.ndarray:
+        """Directions (normals) the way `local` turns positions."""
+        n = np.asarray(n, dtype=np.float64)
+        return np.c_[n @ self.right, n[:, 2], n @ self.forward]
+
 
 def frame_of(centres: np.ndarray, radii: list[float]) -> Frame | None:
     forward = (centres[0] + centres[1]) / 2 - (centres[2] + centres[3]) / 2
@@ -244,6 +258,29 @@ class Piece:
     positions: np.ndarray  # (n, 3) metres, car axes
     faces: np.ndarray  # (m, 3) into this piece
     groups: list[tuple[int, int]]  # (material, face count)
+    uvs: np.ndarray | None = None  # (n, 2), glTF v (0 at the image's top)
+    normals: np.ndarray | None = None  # (n, 3) unit, car axes
+
+
+@dataclass
+class MeshIn:
+    """
+    One mesh of a car as read: its package name, positions (cm, the car's space), faces, and where known its
+    UVs, normals and materials (`slots`: material instance per slot, `slot_of`: each face's slot).
+    """
+
+    name: str
+    positions: np.ndarray
+    faces: np.ndarray
+    uvs: np.ndarray | None = None
+    normals: np.ndarray | None = None
+    slots: list = field(default_factory=list)
+    slot_of: np.ndarray | None = None
+    masters: dict = field(default_factory=dict)  # material instance -> its master material
+
+
+def _mesh_in(m) -> MeshIn:
+    return m if isinstance(m, MeshIn) else MeshIn(m[0], m[1], m[2])
 
 
 @dataclass
@@ -270,7 +307,8 @@ class Shape:
     width: float
 
 
-def pieces(pos: np.ndarray, tri: np.ndarray, mat: np.ndarray) -> list[Piece]:
+def pieces(pos: np.ndarray, tri: np.ndarray, mat: np.ndarray, uv: np.ndarray | None = None,
+           nrm: np.ndarray | None = None) -> list[Piece]:
     """A part's triangles, sorted by material, cut into pieces of at most `MAX_PIECE` vertices each."""
     order = np.argsort(mat, kind="stable")
     tri, mat = tri[order], mat[order]
@@ -290,60 +328,133 @@ def pieces(pos: np.ndarray, tri: np.ndarray, mat: np.ndarray) -> list[Piece]:
         used, local = np.unique(tri[start:end], return_inverse=True)
         m = mat[start:end]
         runs = np.split(m, np.flatnonzero(np.diff(m)) + 1)
-        out.append(Piece(pos[used], local.reshape(-1, 3).astype(np.uint32), [(int(r[0]), len(r)) for r in runs]))
+        out.append(Piece(pos[used], local.reshape(-1, 3).astype(np.uint32), [(int(r[0]), len(r)) for r in runs],
+                         None if uv is None else uv[used], None if nrm is None else nrm[used]))
         start = end
     return out
 
 
+def material_kind(part: str, master: str, params=None) -> str:
+    """
+    A face's kind from its material: the master material's family (car paint, decals, glass, lamps,
+    metal ...) and, for the wheels' and lamps' meshes, the part it is on (`part_kind`).
+    """
+    by_part = part_kind(part)
+    if by_part in ("tyre", "rim") or "/discs/" in part.lower():
+        return by_part
+    m = master.rsplit("/", 1)[-1].lower()
+    cockpit = bool(params is not None and params.scalars.get("IsCockpit", 0.0) > 0)
+    if "glass" in m:
+        return "glass"
+    if "lightbulb" in m or "light" in m:
+        return "taillight" if by_part == "taillight" else "light"
+    if "tire" in m or "tyre" in m:
+        return "tyre"
+    if "carpaint" in m:
+        return "interior" if cockpit else "paint"
+    if "decal" in m:
+        return "interior" if cockpit else "decal"
+    if cockpit or any(w in m for w in ("leather", "fabric", "foam", "suede", "vinyl")):
+        return "interior"
+    if "metal" in m and "grid" not in m:
+        return "chrome"
+    if any(w in m for w in ("plastic", "rubber", "grid", "radiator", "cardetails", "carbon")):
+        return "trim"
+    return by_part
+
+
 class _Materials:
-    def __init__(self) -> None:
+    def __init__(self, looks=None) -> None:
         self.entries: list[dict] = []
-        self.index: dict[str, int] = {}
+        self.index: dict = {}
+        self.looks = looks
 
     def of(self, kind: str) -> int:
         if kind not in self.index:
             self.index[kind] = len(self.entries)
-            entry = {"name": kind, "kind": kind, "colour": list(DEFAULT_COLOUR[kind])}
+            entry = {"name": kind, "kind": kind, "colour": list(DEFAULT_COLOUR.get(kind, (0.5, 0.5, 0.52)))}
             if kind == "glass":
                 entry["alpha"] = 0.45
             self.entries.append(entry)
         return self.index[kind]
 
+    def of_instance(self, part: str, instance: str | None, master: str | None) -> int:
+        """The material of faces drawn with a material instance (None: the part's kind alone)."""
+        if not instance:
+            return self.of(part_kind(part))
+        params = self.looks.params(instance) if self.looks is not None else None
+        kind = material_kind(part, master or (params.parent if params is not None else "") or "", params)
+        key = (instance, kind)
+        if key not in self.index:
+            self.index[key] = len(self.entries)
+            entry = {"name": instance.rsplit("/", 1)[-1], "kind": kind, "colour": list(DEFAULT_COLOUR.get(kind, (0.5, 0.5, 0.52))),
+                     "_mi": instance, "_master": (master or (params.parent if params is not None else "") or "")}
+            if kind == "glass":
+                entry["alpha"] = 0.45
+            self.entries.append(entry)
+        return self.index[key]
 
-def build_shape(body: list[tuple[str, np.ndarray, np.ndarray]], wheel_meshes: list[tuple[str, np.ndarray, np.ndarray]],
-                centres: np.ndarray, radius: float) -> Shape | None:
+    def faces_of(self, mesh: MeshIn) -> np.ndarray:
+        """Each face's material index."""
+        n = len(mesh.faces)
+        if mesh.slots and mesh.slot_of is not None and len(mesh.slot_of) == n:
+            table = np.array([self.of_instance(mesh.name, s, mesh.masters.get(s)) for s in mesh.slots] + [self.of(part_kind(mesh.name))], dtype=np.int32)
+            slot = np.where((mesh.slot_of >= 0) & (mesh.slot_of < len(mesh.slots)), mesh.slot_of, len(mesh.slots))
+            return table[slot]
+        if mesh.slots:
+            return np.full(n, self.of_instance(mesh.name, mesh.slots[0], mesh.masters.get(mesh.slots[0])), dtype=np.int32)
+        return np.full(n, self.of(part_kind(mesh.name)), dtype=np.int32)
+
+
+def build_shape(body: list, wheel_meshes: list, centres: np.ndarray, radius: float, *, looks=None) -> Shape | None:
     """
-    A car from its body meshes (name, positions in the car's space, faces) and its wheel meshes (each
-    about its own centre, the axle along X, as the left wheels wear it), the four wheel centres and the
-    tyre's radius (cm).
+    A car from its body meshes (`MeshIn`, or (name, positions in the car's space, faces)) and its wheel
+    meshes (each about its own centre, the axle along X, as the left wheels wear it), the four wheel
+    centres and the tyre's radius (cm). With `looks` (`carlooks.Looks`), faces take their material
+    instances' materials; without, each mesh is one material of its part's kind.
     """
     frame = frame_of(centres, [radius] * 4)
     if frame is None or not body:
         return None
-    mats = _Materials()
-    parts = []
-    pos, tri, mat, base = [], [], [], 0
-    for name, p, f in body:
-        pos.append(frame.local(p))
-        tri.append(f + base)
-        mat.append(np.full(len(f), mats.of(part_kind(name)), dtype=np.int32))
-        base += len(p)
-    parts.append(Part("body", "body", [0.0, 0.0, 0.0], pieces(np.concatenate(pos), np.concatenate(tri), np.concatenate(mat))))
+    body = [_mesh_in(m) for m in body]
+    wheel_meshes = [_mesh_in(m) for m in wheel_meshes]
+    mats = _Materials(looks)
+
+    def gather(meshes: list[MeshIn], place) -> tuple:
+        pos, tri, mat, uv, nrm, base = [], [], [], [], [], 0
+        with_uv = all(m.uvs is not None for m in meshes)
+        with_nrm = looks is not None or all(m.normals is not None for m in meshes)
+        for m in meshes:
+            p, n = place(m)
+            local = frame.local(p)
+            # Unreal's front faces wind clockwise; glTF's (and the viewer's) anticlockwise.
+            faces = np.asarray(m.faces)[:, ::-1]
+            pos.append(local)
+            tri.append(faces + base)
+            mat.append(mats.faces_of(m) if looks is not None else np.full(len(m.faces), mats.of(part_kind(m.name)), dtype=np.int32))
+            if with_uv:
+                uv.append(np.asarray(m.uvs, dtype=np.float32))
+            if with_nrm:
+                nrm.append((frame.turn(n) if n is not None else _face_normals(local, faces)).astype(np.float32))
+            base += len(m.positions)
+        return (np.concatenate(pos), np.concatenate(tri), np.concatenate(mat),
+                np.concatenate(uv) if with_uv else None, np.concatenate(nrm) if with_nrm else None)
+
+    parts = [Part("body", "body", [0.0, 0.0, 0.0], pieces(*gather(body, lambda m: (m.positions, m.normals))))]
     # The right-hand wheels are the left-hand ones turned half round about the vertical.
     turn = np.diag([-1.0, -1.0, 1.0])
     for k, w in enumerate(WHEELS):
         if not wheel_meshes:
             break
         right_side = (centres[k] - frame.origin) @ frame.right > 0
-        pos, tri, mat, base = [], [], [], 0
-        for name, p, f in wheel_meshes:
-            q = p @ turn if right_side else p
-            pos.append(frame.local(q + centres[k]))
-            tri.append(f + base)
-            mat.append(np.full(len(f), mats.of(part_kind(name)), dtype=np.int32))
-            base += len(p)
+
+        def place(m: MeshIn, right_side=right_side, k=k):
+            p = m.positions @ turn if right_side else m.positions
+            n = None if m.normals is None else (m.normals @ turn if right_side else m.normals)
+            return p + centres[k], n
+
         pivot = [round(float(v), 4) for v in frame.local(centres[k : k + 1])[0]]
-        parts.append(Part(f"wheel_{w.lower()}", "wheel", pivot, pieces(np.concatenate(pos), np.concatenate(tri), np.concatenate(mat)), k))
+        parts.append(Part(f"wheel_{w.lower()}", "wheel", pivot, pieces(*gather(wheel_meshes, place)), k))
     wheels = [[*(round(float(v), 4) for v in frame.local(centres[k : k + 1])[0]), round(radius / 100.0, 4)] for k in range(4)]
     every = np.concatenate([p.positions for part in parts for p in part.pieces])
     shape = Shape(parts, mats.entries, wheels, [], float(every[:, 1].max()), float(np.ptp(every[:, 2])), float(np.ptp(every[:, 0])))
@@ -441,8 +552,63 @@ def _static(packages, shelf, name: str):
     return mesh.lods[0] if mesh is not None and mesh.lods else None
 
 
-def read_car(packages, shelf, folder: str) -> tuple[Shape | None, str]:
-    """A car's shape from its Blueprint, or None and why not."""
+def _face_normals(positions: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Smooth vertex normals, area-weighted, for meshes that keep none the reader finds."""
+    n = np.zeros(positions.shape, dtype=np.float64)
+    c = positions[faces]
+    f = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+    for k in range(3):
+        np.add.at(n, faces[:, k], f)
+    length = np.linalg.norm(n, axis=1, keepdims=True)
+    return np.where(length > 1e-12, n / np.maximum(length, 1e-12), [0.0, 0.0, 1.0])
+
+
+def _skeletal_look(lod, held, looks) -> tuple:
+    """A skeletal panel's UVs, normals, material slots and each face's slot (see `carlooks`)."""
+    from . import carlooks
+
+    package, data = held
+    n = len(lod.positions)
+    at = data.find(struct.pack("<IIii", 12, n, 12, n))
+    if at < 0:
+        return None, None, [], None
+    attrs = carlooks.skeletal_attributes(data, at + 16 + 12 * n, n)
+    slots = carlooks.material_slots(package, data) if looks is not None else []
+    slot_of = None
+    if slots:
+        count = 3 * len(lod.faces)
+        starts = [data.rfind(struct.pack("<bii", w, w, count), 0, at) for w in (2, 4)]
+        start = max(starts)
+        sections = carlooks.skeletal_sections(data, len(lod.faces), start, len(slots)) if start > 0 else []
+        if sections:
+            slot_of = np.full(len(lod.faces), -1, dtype=np.int32)
+            for sec in sections:
+                slot_of[sec.first_face : sec.first_face + sec.faces] = sec.slot
+        elif len(slots) == 1:
+            slot_of = np.zeros(len(lod.faces), dtype=np.int32)
+    return attrs.uvs, attrs.normals, slots, slot_of
+
+
+def _static_look(packages, lod, name: str, looks) -> tuple:
+    from . import carlooks
+
+    slots, slot_of = [], None
+    if looks is not None:
+        path = packages.file_of(name)
+        package = packages.open(path) if path else None
+        export = next((e for e in package.exports if package.class_name(e).endswith(".StaticMesh")), None) if package else None
+        if export is not None:
+            slots = carlooks.material_slots(package, package.export_data(export))
+        if slots and lod.sections:
+            slot_of = np.full(len(lod.faces), -1, dtype=np.int32)
+            for sec in lod.sections:
+                start = sec.first_index // 3
+                slot_of[start : start + sec.triangles] = sec.material
+    return slots, slot_of
+
+
+def read_car(packages, shelf, folder: str, *, looks=None) -> tuple[Shape | None, str]:
+    """A car's shape from its Blueprint, or None and why not; with `looks`, its materials and UVs too."""
     bp = blueprint_path(packages.store.files, folder)
     package = packages.open(bp) if bp else None
     if package is None:
@@ -451,17 +617,23 @@ def read_car(packages, shelf, folder: str) -> tuple[Shape | None, str]:
     # Where each panel sits: the collision skin's bones, one per panel's root.
     _, held = _skeletal(packages, found.collider) if found.collider else (None, None)
     seats = reference_pose(held[1], held[0].names) if held else {}
-    body = []
+    body: list[MeshIn] = []
     for name in found.body + found.glass:
         if "/SK_" in name:
             lod, held = _skeletal(packages, name)
             own = reference_pose(held[1], held[0].names) if held else {}
             if lod is not None:
-                body.append((name, place_panel(lod.positions.astype(np.float64), own, seats), lod.faces))
+                uvs, normals, slots, slot_of = _skeletal_look(lod, held, looks) if held else (None, None, [], None)
+                positions = place_panel(lod.positions.astype(np.float64), own, seats)
+                if normals is not None:
+                    normals = place_panel(normals.astype(np.float64), own, seats, directions=True)
+                body.append(MeshIn(name, positions, lod.faces, uvs, normals, slots, slot_of))
         else:
             lod = _static(packages, shelf, name)
             if lod is not None:
-                body.append((name, lod.positions.astype(np.float64), lod.faces))
+                p = lod.positions.astype(np.float64)
+                slots, slot_of = _static_look(packages, lod, name, looks)
+                body.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of))
     if not body:
         return None, "no body mesh could be read"
     if found.suspension is None:
@@ -470,28 +642,36 @@ def read_car(packages, shelf, folder: str) -> tuple[Shape | None, str]:
     centres = wheel_centres(reference_pose(held[1], held[0].names)) if held else None
     if centres is None:
         return None, "the suspension names no wheel bones"
-    wheel = []
+    wheel: list[MeshIn] = []
     radius = float(np.mean(centres[:, 2]))
     for name in (found.tyre, found.rim, found.disc):
         lod = _static(packages, shelf, name) if name else None
         if lod is None:
             continue
         p = lod.positions.astype(np.float64)
-        wheel.append((name, p, lod.faces))
+        slots, slot_of = _static_look(packages, lod, name, looks)
+        wheel.append(MeshIn(name, p, lod.faces, lod.uvs, None, slots, slot_of))
         if name == found.tyre:
             radius = float(np.abs(p[:, 1:]).max())
-    shape = build_shape(body, wheel, centres, radius)
+    if looks is None:
+        body = [MeshIn(m.name, m.positions, m.faces) for m in body]
+        wheel = [MeshIn(m.name, m.positions, m.faces) for m in wheel]
+    shape = build_shape(body, wheel, centres, radius, looks=looks)
     return shape, "" if shape is not None else "the wheels do not make a car's axes"
 
 
 # ------------------------------------------------------------------ the file
 
 
-def car_blob(s: Shape) -> tuple[bytes, list[dict]]:
+def car_blob(s: Shape, *, textured: bool = False) -> tuple[bytes, list[dict]]:
+    """
+    A car's buffers and its level as the header describes it: int16 millimetre vertices, int8 normals,
+    16-bit faces and - `textured` - float32 UVs (4-aligned, `uvAt`; -1 where a piece has none).
+    """
     data = bytearray()
 
-    def put(raw: bytes) -> int:
-        while len(data) % 2:
+    def put(raw: bytes, align: int = 2) -> int:
+        while len(data) % align:
             data.append(0)
         at = len(data)
         data.extend(raw)
@@ -502,9 +682,16 @@ def car_blob(s: Shape) -> tuple[bytes, list[dict]]:
         pcs = []
         for p in part.pieces:
             vertex_at = put(np.clip(np.round(p.positions * 1000), -32767, 32767).astype("<i2").tobytes())
+            normal_at = -1
+            if p.normals is not None and np.any(p.normals):
+                normal_at = put(np.clip(np.round(p.normals * 127), -127, 127).astype("i1").tobytes())
             face_at = put(p.faces.astype("<u2").tobytes())
-            pcs.append({"vertexAt": vertex_at, "vertices": int(len(p.positions)), "normalAt": -1,
-                        "faceAt": face_at, "faces": int(len(p.faces)), "groups": [list(g) for g in p.groups]})
+            piece = {"vertexAt": vertex_at, "vertices": int(len(p.positions)), "normalAt": normal_at,
+                     "faceAt": face_at, "faces": int(len(p.faces)), "groups": [list(g) for g in p.groups]}
+            if textured:
+                ok = p.uvs is not None and np.isfinite(p.uvs).all()
+                piece["uvAt"] = put(np.ascontiguousarray(p.uvs, dtype="<f4").tobytes(), 4) if ok else -1
+            pcs.append(piece)
         entry = {"name": part.name, "role": part.role, "pivot": part.pivot, "pieces": pcs}
         if part.wheel is not None:
             entry["wheel"] = part.wheel
@@ -512,36 +699,94 @@ def car_blob(s: Shape) -> tuple[bytes, list[dict]]:
     return bytes(data), [{"parts": parts}]
 
 
-def pack(cars: list[tuple[dict, Shape]], path, *, source: str = "acrally") -> int:
+def dressed_materials(s: Shape, looks) -> tuple[list[dict], list[tuple[bytes, str, int, int]]]:
+    """The car's materials as written, with their maps (`carlooks.dress`), and the car's images."""
+    from . import carlooks
+
+    dressing = carlooks.dress(s.materials, looks)
+    out = []
+    for m, extra, colour in zip(s.materials, dressing.fields, dressing.colours):
+        entry = {k: v for k, v in m.items() if not k.startswith("_")}
+        if colour is not None:
+            entry["colour"] = [round(float(c), 3) for c in colour]
+        entry.update(extra)
+        if entry["kind"] == "glass":
+            entry.setdefault("alphaMode", "BLEND")
+            entry["doubleSided"] = True
+        elif entry["kind"] == "decal":
+            entry["doubleSided"] = True  # thin layers over the paint, some wound either way
+        out.append(entry)
+    return out, dressing.images
+
+
+def pack(cars: list[tuple[dict, Shape]], path, *, source: str = "acrally", looks=None) -> int:
     """
-    The viewer's car file (`.h3dcars`, version 2): `H3DCARS2`, a u32 header length, the JSON header,
-    spaces to a multiple of 4, then each car's buffers as one gzip member (int16 millimetre vertices,
-    16-bit faces).
+    The viewer's car file (`.h3dcars`). Version 2 (no `looks`): `H3DCARS2`, a u32 header length, the JSON
+    header, spaces to a multiple of 4, then each car's buffers as one gzip member (int16 millimetre
+    vertices, int8 normals, 16-bit faces).
+
+    Version 3 (with `looks`, `carlooks.Looks`): `H3DCARS3`, the same header (`version: 3`), then the images
+    - each 4-aligned, written once however many cars use it - and then the cars' gzip members, whose
+    pieces add `uvAt` (float32 u, v per vertex). A car lists its images (`images: [{at, bytes, mime,
+    width, height}]`, `at` from the file's start, outside any gzip); its materials name them by index:
+    `texture` (base colour; on paint the car's livery as the game stores it), `normalTexture` (tangent
+    space, green up), `mrTexture` (G roughness, B metal), with `alphaMode`, `alphaCutoff`,
+    `doubleSided`, `roughness`, `metallic`.
     """
+    import hashlib
     from pathlib import Path
 
-    blobs, entries = [], []
+    textured = looks is not None
+    blobs, entries, car_images = [], [], []
     for card, s in cars:
-        raw, lods = car_blob(s)
+        raw, lods = car_blob(s, textured=textured)
         blob = gzip.compress(raw, compresslevel=6)
         blobs.append(blob)
         aliases = sorted({a for a in (card.get("row"), card.get("name")) if a and a != card["id"]})
+        materials, images = dressed_materials(s, looks) if textured else ([{k: v for k, v in m.items() if not k.startswith("_")} for m in s.materials], [])
+        if textured:
+            looks.forget()
+        car_images.append(images)
         entries.append({
             "key": card["id"], "aliases": aliases, "ordinals": [], "make": card.get("make") or "",
             "model": card.get("model") or card["id"], "year": card.get("year"),
             "height": round(s.height, 3), "length": round(s.length, 3), "width": round(s.width, 3),
-            "wheels": s.wheels, "lights": s.lights, "materials": s.materials, "lods": lods,
+            "wheels": s.wheels, "lights": s.lights, "materials": materials, "lods": lods,
             "dataAt": 0, "dataBytes": len(blob), "rawBytes": len(raw),
         })
+        if textured:
+            entries[-1]["images"] = [{"at": 0, "bytes": len(b), "mime": mime, "width": w, "height": h} for b, mime, w, h in images]
+    # Every distinct image once, in the order first used.
+    unique: dict[str, int] = {}
+    stored: list[bytes] = []
+    refs: list[list[int]] = []
+    for images in car_images:
+        row = []
+        for b, *_ in images:
+            digest = hashlib.sha1(b).hexdigest()
+            if digest not in unique:
+                unique[digest] = len(stored)
+                stored.append(b)
+            row.append(unique[digest])
+        refs.append(row)
+    magic, version = (MAGIC_V3, FORMAT_V3) if textured else (MAGIC, FORMAT_VERSION)
 
     def header() -> bytes:
-        return json.dumps({"format": "heat3d-cars", "version": FORMAT_VERSION, "game": "assetto-corsa-rally",
+        return json.dumps({"format": "heat3d-cars", "version": version, "game": "assetto-corsa-rally",
                            "source": f"{source} {__version__}", "cars": entries}, separators=(",", ":")).encode()
 
-    for _ in range(4):
+    for _ in range(6):
         start = 12 + len(header())
         start += -start & 3
         at = start
+        offsets = []
+        for b in stored:
+            offsets.append(at)
+            at += len(b)
+            at += -at & 3
+        for e, row in zip(entries, refs):
+            for img, k in zip(e.get("images", []), row):
+                img["at"] = offsets[k]
         for e, b in zip(entries, blobs):
             e["dataAt"] = at
             at += len(b)
@@ -550,12 +795,15 @@ def pack(cars: list[tuple[dict, Shape]], path, *, source: str = "acrally") -> in
             break
     else:
         raise RuntimeError("the car file's header did not settle")
-    out = bytearray(MAGIC + struct.pack("<I", len(h)) + h)
+    out = bytearray(magic + struct.pack("<I", len(h)) + h)
     out += b" " * (-len(out) & 3)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         f.write(out)
+        for b in stored:
+            f.write(b)
+            f.write(bytes(-f.tell() & 3))
         for b in blobs:
             f.write(b)
     return path.stat().st_size
@@ -566,27 +814,32 @@ def read_pack(path) -> tuple[dict, list[bytes]]:
     from pathlib import Path
 
     raw = Path(path).read_bytes()
-    if raw[:8] != MAGIC:
-        raise ValueError(f"{path} is not a version 2 car file")
+    if raw[:8] not in (MAGIC, MAGIC_V3):
+        raise ValueError(f"{path} is not a version 2 or 3 car file")
     (n,) = struct.unpack_from("<I", raw, 8)
     header = json.loads(raw[12 : 12 + n])
     return header, [gzip.decompress(raw[c["dataAt"] : c["dataAt"] + c["dataBytes"]]) for c in header["cars"]]
 
 
-def build_pack(packages, out, *, only: list[str] | None = None, log=print) -> dict:
+def build_pack(packages, out, *, only: list[str] | None = None, textures: bool = True, log=print) -> dict:
     """Every car of the game's list into one car file; returns counts and the cars skipped, with why."""
     from heat3d_gamefiles.unrealmesh import MeshShelf
 
     from .catalogue import cars as car_list
 
     shelf = MeshShelf(packages)
+    looks = None
+    if textures:
+        from .carlooks import Looks
+
+        looks = Looks(packages)
     done: list[tuple[dict, Shape]] = []
     skipped: dict[str, str] = {}
     for card in car_list(packages):
         card = {**card, "row": card["id"], "id": card.get("folder") or card["id"]}
         if only and card["id"] not in only and card["row"] not in only:
             continue
-        shape, why = read_car(packages, shelf, card["id"])
+        shape, why = read_car(packages, shelf, card["id"], looks=looks)
         if shape is None:
             skipped[card["id"]] = why
             log(f"  {card['id']}: skipped, {why}")
@@ -595,7 +848,8 @@ def build_pack(packages, out, *, only: list[str] | None = None, log=print) -> di
         log(f"  {card['id']}: {sum(p.faces for p in shape.parts):,} triangles, "
             f"{shape.length:.2f} x {shape.width:.2f} x {shape.height:.2f} m, wheelbase "
             f"{shape.wheels[0][2] - shape.wheels[2][2]:.2f} m")
-    size = pack(done, out) if done else 0
+    size = pack(done, out, looks=looks) if done else 0
     if done:
-        log(f"wrote {out} ({size:,} bytes): {len(done)} cars, {len(skipped)} skipped")
-    return {"cars": len(done), "skipped": skipped, "bytes": size}
+        log(f"wrote {out} ({size:,} bytes): {len(done)} cars, {len(skipped)} skipped"
+            + (f", {len(looks.failed)} textures unreadable" if looks is not None else ""))
+    return {"cars": len(done), "skipped": skipped, "bytes": size, "texturesFailed": dict(looks.failed) if looks else {}}

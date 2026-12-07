@@ -7,7 +7,7 @@ barriers, signs, buildings and other models along your run, as one 3D course
 for the [3DHeat](https://github.com/Holdi601/3DHeat) viewer. It also exports
 whole stages without a run (the road along both runs of the stage, with the
 routes, start, finish and timing gates in the telemetry's frame), every car in
-its own shape at its true size, and a catalogue of the game's cars and stages.
+its own shape at its true size and painted as in the game, and a catalogue of the game's cars and stages.
 
 **Why would I use it?** To analyse your AC Rally runs on the real stage -
 braking points, lines and corners in 3D - instead of on a line in empty space.
@@ -122,7 +122,7 @@ Runs come from the 3DHeat GameCapture recorder
 |---|---|---|
 | `extract [STAGE ...] [-o FOLDER]` | whole stages, no run needed: road, ground and models along both runs, with routes, start, finish and gates | [extract](https://holdi601.github.io/3DHeat-Ext-ACRally/extract.html) |
 | `course <lap> [-o file.glb]` | the stage's ground and models around an AC Rally run, the stage and the lap's frame found from the lap (a stage's name instead: the whole stage) | [course](https://holdi601.github.io/3DHeat-Ext-ACRally/course-assetto-corsa-rally.html) |
-| `cars [-o file.h3dcars]` | every car in its own shape at its true size, body and wheels apart, for the viewer | [extract](https://holdi601.github.io/3DHeat-Ext-ACRally/extract.html#cars-every-cars-shape) |
+| `cars [-o file.h3dcars] [--no-textures]` | every car in its own shape at its true size, painted as the game draws it, body and wheels apart, for the viewer | [extract](https://holdi601.github.io/3DHeat-Ext-ACRally/extract.html#cars-every-cars-shape) |
 | `catalogue [-o file.json]` | the cars' make, model, class, year and drivetrain; the stages' region, surface, variants and length | [extract](https://holdi601.github.io/3DHeat-Ext-ACRally/extract.html#catalogue) |
 | `stages [--install FOLDER]` | where the game is, and every stage it has | [stages](https://holdi601.github.io/3DHeat-Ext-ACRally/stages.html) |
 | `identify <path>` | whether a `.utoc` is one of the game's own containers, and what it holds | [identify](https://holdi601.github.io/3DHeat-Ext-ACRally/identify.html) |

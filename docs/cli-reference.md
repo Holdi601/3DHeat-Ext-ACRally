@@ -127,13 +127,16 @@ options:
 ## `cars`
 
 ```text
-usage: heat3d-acrally-maps cars [-h] [-o OUT] [--only [ONLY ...]] [--install INSTALL]
+usage: heat3d-acrally-maps cars [-h] [-o OUT] [--only [ONLY ...]] [--no-textures]
+                                [--install INSTALL]
 
 options:
   -h, --help         show this help message and exit
   -o, --out OUT      the .h3dcars file (default
                      $HEAT3D_LEVELS/acrally/acrally.h3dcars)
   --only [ONLY ...]  only these cars (their folder names)
+  --no-textures      shapes and flat colours only (a version 2 file, far smaller): no
+                     paint, livery or maps
   --install INSTALL  the game's folder, or its Content\Paks, if it is not in a Steam
                      library
 ```

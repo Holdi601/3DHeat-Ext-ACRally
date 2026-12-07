@@ -11,7 +11,7 @@ they write stays on your machine.
 ```bash
 heat3d-acrally-maps extract [STAGE ...] [-o FOLDER]
 heat3d-acrally-maps course <STAGE> [-o FILE.glb]
-heat3d-acrally-maps cars [-o FILE.h3dcars] [--only CAR ...]
+heat3d-acrally-maps cars [-o FILE.h3dcars] [--only CAR ...] [--no-textures]
 heat3d-acrally-maps catalogue [-o FILE.json]
 ```
 
@@ -60,19 +60,39 @@ the game's "forward" one is taken from a flag on one of the two actors
 
 ## `cars`: every car's shape
 
-`cars` writes `$HEAT3D_LEVELS/acrally/acrally.h3dcars` (version 2 of the
+`cars` writes `$HEAT3D_LEVELS/acrally/acrally.h3dcars` (version 3 of the
 viewer's car file): every car in the game's list in its own shape at its true
 size, its body and its four wheels apart so the viewer can turn and steer
-them.
+them, and painted as the game draws it. `--no-textures` writes version 2:
+shapes and flat colours only, far smaller.
 
 A car is assembled the way its Blueprint (`Data/Vehicles/<Folder>/BC_<Car>`)
 draws it: the deformable body panels (skeletal meshes) each seated where the
 car's collision skin has the panel's root bone, the outer windows, and per
 wheel the tyre, rim and brake disc the Blueprint names, at the wheel bones of
-the suspension's reference pose. Each part's material is its kind (paint,
-glass, lamps, tail lamps, tyre, rim). The car's key is its asset folder name
+the suspension's reference pose. The car's key is its asset folder name
 (`HyundaiI20NRally2`, say); `aliases` adds the game's table row name and its
 display name.
+
+Each face keeps the material instance the game draws it with, and with it a
+kind (paint, decal, glass, light, tail lamp, tyre, rim, trim, chrome,
+interior) and its look:
+
+- paint: the base coat's colour under the car's default livery (the livery
+  map's alpha says where it covers the coat); on a wheel, over the part's own
+  colour where its coat mask says so;
+- decals and details: their colour map, cut out where their opacity is low,
+  with their normal and roughness/metal maps;
+- lamps: their colour, normal and roughness/metal maps; tyres: their normal
+  map;
+- glass: a see-through tint, drawn from both sides;
+- metal, plastic, rubber, leather, fabric, grilles and radiators: their colour,
+  roughness and metal (their maps are small patterns repeated across a part).
+
+Images are JPEG (PNG where alpha cuts the surface out), at most 1024 pixels
+across for paint and decals and 512 or 256 for the rest, within about 4 MB a
+car; an image used by several cars is stored once. Race numbers and names the
+game draws at run time are not part of the stored livery and are not drawn.
 
 Only the finest level of detail of a skeletal mesh is stored with it, so a
 car has one level.

@@ -149,7 +149,7 @@ def _cars(args) -> int:
     if packages is None:
         return code
     out = args.out or levelshome.default("acrally.h3dcars", "acrally")
-    result = build_pack(packages, Path(out), only=args.only or None)
+    result = build_pack(packages, Path(out), only=args.only or None, textures=not getattr(args, "no_textures", False))
     return 0 if result["cars"] else 1
 
 
@@ -436,6 +436,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("cars", help="every car in its own shape at its true size, as a car file for the viewer")
     p.add_argument("-o", "--out", type=Path, default=None, help="the .h3dcars file (default $HEAT3D_LEVELS/acrally/acrally.h3dcars)")
     p.add_argument("--only", nargs="*", default=None, help="only these cars (their folder names)")
+    p.add_argument("--no-textures", action="store_true",
+                   help="shapes and flat colours only (a version 2 file, far smaller): no paint, livery or maps")
     p.add_argument("--install", type=Path, default=None, help="the game's folder, or its Content\\Paks, if it is not in a Steam library")
     p.set_defaults(run=_cars)
 

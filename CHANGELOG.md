@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- Cars look as in the game: `cars` now writes version 3 of the car file (`H3DCARS3`). Each face keeps
+  the material instance the game draws it with: the paint with the car's default livery over its base
+  coat, decals and details cut out by their opacity, lamps, glass (see-through, both sides), tyres
+  with their normal maps, and metal, plastic, rubber and the cockpit in their own colours and
+  roughness. The images (JPEG, or PNG where alpha cuts the surface out) sit once in the file, however
+  many cars use them, within about 4 MB a car; pieces carry their UVs and normals.
+- `cars --no-textures` writes version 2 as before (shapes and flat colours, far smaller).
+- Faces wind anticlockwise as glTF and the viewer expect (they were the wrong way round).
+- Lamps, mirrors and other parts on a one-bone skeleton sit where the body puts them instead of at
+  the car's origin; add-on lamp pods the game hides by default are left out.
+
 ## 0.6.0
 
 - Courses: every triangle now faces up and out as in the game. The ground and the placed models
