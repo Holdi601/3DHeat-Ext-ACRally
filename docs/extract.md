@@ -22,7 +22,7 @@ heat3d-acrally-maps catalogue [-o FILE.json]
 `$HEAT3D_LEVELS/acrally/courses` (or `-o FOLDER`). `course <Stage>` does the
 same for one stage when it is given a stage's name instead of a lap. The
 options are `course`'s: `--margin` (metres of ground either side of the road,
-default 80), `--trees`, `--no-placed`, `--no-textures`, `--texture-size`,
+default 80), `--no-trees`, `--no-placed`, `--no-textures`, `--texture-size`,
 `--detail-budget`.
 
 The course is cut along the stage's own routes. Each stage has two

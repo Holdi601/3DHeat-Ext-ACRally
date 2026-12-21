@@ -692,7 +692,7 @@ def export_stage(stage_name: str, target: Path, args, *, paks: Path | None = Non
         print(f"no stage called {stage_name!r}; there are: {', '.join(names)}", file=sys.stderr)
         return 2
     shelf = MeshShelf(packages)
-    stage = read_stage(packages, match, instanced=getattr(args, "trees", False))
+    stage = read_stage(packages, match, instanced=getattr(args, "trees", True))
     frame = PHYSICS_FRAME
     data = baked_data(packages, match)
     check = check_frame(data, stage.placed, shelf) if data is not None else None

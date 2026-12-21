@@ -56,6 +56,21 @@ def install(folder):
 
 
 class TestCourse:
+    def test_trees_and_forests_are_placed_unless_asked_not_to(self):
+        import argparse
+        import inspect
+
+        from heat3d_ext_acrally.cli import _export_options
+        from heat3d_ext_acrally.standalone_spec import _extract
+
+        parser = argparse.ArgumentParser()
+        _export_options(parser)
+        assert parser.parse_args([]).trees is True
+        assert parser.parse_args(["--no-trees"]).trees is False
+        assert parser.parse_args(["--trees"]).trees is True
+        # The one-command extract places them too.
+        assert "trees=True" in inspect.getsource(_extract)
+
     @pytest.mark.parametrize(
         "game, tool",
         [("forza-horizon-5", "heat3d-forza-maps"), ("beamng", "heat3d-beamng-maps")],

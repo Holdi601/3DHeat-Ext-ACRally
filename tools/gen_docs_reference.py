@@ -34,7 +34,7 @@ def outputs():
     return ["### `.glb` parts", "",
             "The stage's ground, per 512 m square in Unreal space: `ground:road <x>_<y>` and `ground:terrain <x>_<y>`.", "",
             f"Placed models, one flat-coloured part per category: {placed}.", "",
-            f"Categories placed by default: {defaults}; `--trees` adds `trees`.", ""]
+            f"Categories placed by default: {defaults}; `trees` too unless `--no-trees`.", ""]
 
 
 def build():

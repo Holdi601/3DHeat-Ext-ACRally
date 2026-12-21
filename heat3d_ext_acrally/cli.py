@@ -344,8 +344,12 @@ def _export_options(p) -> None:
     )
     p.add_argument(
         "--trees",
-        action="store_true",
-        help="also place trees and bushes, the forests included (many triangles, and they hide the road)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "place trees and bushes, the forests included (the default; --no-trees leaves "
+            "them out: far fewer triangles and a quicker read, as before 0.8.0)"
+        ),
     )
     p.add_argument(
         "--detail-budget",

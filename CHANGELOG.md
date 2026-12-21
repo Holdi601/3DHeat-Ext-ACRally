@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- `course`, `courses` and the one-command extract place trees, bushes and the forests by default, as the
+  stage stands them inside the corridor (they share the automatic triangle budget like every placed
+  model). `--no-trees` leaves them out and skips reading the forests, as before.
+
 ## 0.7.0
 
 - Cars look as in the game: `cars` now writes version 3 of the car file (`H3DCARS3`). Each face keeps

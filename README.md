@@ -142,7 +142,7 @@ heat3d-acrally-maps course my_run.json --install "D:\Games\Assetto Corsa Rally" 
 | `--texture-size {2048,1024,512}` | ground texture per 512 m square (default 2048) |
 | `--no-textures` | flat colours only |
 | `--no-placed` | the stage's ground only |
-| `--trees` | also trees and the forests |
+| `--no-trees` | no trees or forests (they are placed by default) |
 | `--detail-budget N` | a ceiling on placed triangles |
 | `--game {forza,beamng,acrally}` | which game the lap is from (default: what the lap says, else AC Rally); another game's lap exits 2 and names its tool |
 | `--track`, `--season` | Forza only: accepted, so 3DHeat GameFiles can pass its arguments on unchanged, and ignored |

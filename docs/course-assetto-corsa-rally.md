@@ -85,8 +85,8 @@ the world.
 - Components that cannot be read are counted by reason and reported, for example
   `12 of 4,321 components could not be read: {'properties unreadable': 12}`.
 
-**Instanced components** (forests, nearly all of them) are read only with
-`--trees`. This build has rearranged those classes beyond the engine's headers,
+**Instanced components** (forests, nearly all of them) are read unless
+`--no-trees`. This build has rearranged those classes beyond the engine's headers,
 so their properties are not read. Instead:
 
 - the mesh comes from the package's dependency table, where each such component
@@ -168,7 +168,7 @@ match wins):
 
 | Category | Mesh name (or path, for trees) contains |
 |---|---|
-| trees (only with `--trees`) | `/foliage/`, `tree`, `bush`, `grass`, `plant`, `flower`, `leaves`, `spruce`, `pine`, `larch`, `birch`, `maple`, `oak`, `fern`, `shrub`, `hedge` |
+| trees (left out with `--no-trees`) | `/foliage/`, `tree`, `bush`, `grass`, `plant`, `flower`, `leaves`, `spruce`, `pine`, `larch`, `birch`, `maple`, `oak`, `fern`, `shrub`, `hedge` |
 | rocks | `rock`, `cliff`, `boulder`, `stone` |
 | kerbs | `kerb`, `curb` |
 | barriers | `barrier`, `fence`, `wall`, `rail`, `tape`, `bale`, `tyre`, `tire`, `cone`, `bollard`, `net`, `guard` |

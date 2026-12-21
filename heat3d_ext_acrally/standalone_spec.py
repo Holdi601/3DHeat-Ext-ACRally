@@ -68,7 +68,7 @@ def _extract(install: Path, source: MapSource, out: Path, log) -> list[Path]:
     from .acrallycourse import export_stage
 
     target = out / "courses" / f"{source.id}.glb"
-    args = SimpleNamespace(margin=80.0, trees=False, no_textures=False, texture_size=2048, no_placed=False, detail_budget=None)
+    args = SimpleNamespace(margin=80.0, trees=True, no_textures=False, texture_size=2048, no_placed=False, detail_budget=None)
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         code = export_stage(source.id, target, args, paks=install)

@@ -41,7 +41,7 @@ compressed blocks need the Oodle library already on your machine (HEAT3D_OODLE).
 usage: heat3d-acrally-maps extract [-h] [--texture-size {2048,1024,512}]
                                    [--no-textures]
                                    [--season {summer,autumn,winter,spring}]
-                                   [--no-placed] [--trees]
+                                   [--no-placed] [--trees | --no-trees]
                                    [--detail-budget DETAIL_BUDGET] [-o OUT]
                                    [--margin MARGIN] [--install INSTALL]
                                    [stages ...]
@@ -59,8 +59,9 @@ options:
                         Forza only; accepted and ignored here
   --no-placed           the stage's ground only: leave out kerbs, barriers, signs,
                         rocks and buildings
-  --trees               also place trees and bushes, the forests included (many
-                        triangles, and they hide the road)
+  --trees, --no-trees   place trees and bushes, the forests included (the default;
+                        --no-trees leaves them out: far fewer triangles and a quicker
+                        read, as before 0.8.0)
   --detail-budget DETAIL_BUDGET
                         a ceiling on triangles for everything placed; the costliest
                         models drop to coarser levels of detail until it fits, and
@@ -80,7 +81,7 @@ options:
 usage: heat3d-acrally-maps course [-h] [--texture-size {2048,1024,512}]
                                   [--no-textures]
                                   [--season {summer,autumn,winter,spring}]
-                                  [--no-placed] [--trees]
+                                  [--no-placed] [--trees | --no-trees]
                                   [--detail-budget DETAIL_BUDGET] [-o OUT]
                                   [--track TRACK] [--margin MARGIN]
                                   [--game {forza,beamng,acrally}] [--level LEVEL]
@@ -102,8 +103,9 @@ options:
                         Forza only; accepted and ignored here
   --no-placed           the stage's ground only: leave out kerbs, barriers, signs,
                         rocks and buildings
-  --trees               also place trees and bushes, the forests included (many
-                        triangles, and they hide the road)
+  --trees, --no-trees   place trees and bushes, the forests included (the default;
+                        --no-trees leaves them out: far fewer triangles and a quicker
+                        read, as before 0.8.0)
   --detail-budget DETAIL_BUDGET
                         a ceiling on triangles for everything placed; the costliest
                         models drop to coarser levels of detail until it fits, and
@@ -184,4 +186,4 @@ The stage's ground, per 512 m square in Unreal space: `ground:road <x>_<y>` and 
 
 Placed models, one flat-coloured part per category: `structure:barriers` (barriers), `structure:signs` (signs), `structure:buildings` (buildings), `structure:infrastructure` (infrastructure), `structure:rocks` (rocks), `structure:props` (props), `structure:trees` (trees), `ground:kerbs` (kerbs).
 
-Categories placed by default: `barriers`, `signs`, `buildings`, `infrastructure`, `rocks`, `props`, `kerbs`; `--trees` adds `trees`.
+Categories placed by default: `barriers`, `signs`, `buildings`, `infrastructure`, `rocks`, `props`, `kerbs`; `trees` too unless `--no-trees`.
