@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Car textures keep their colour where alpha is 0 or low when shrunk: each channel is resized on its own
+  (Pillow weights an RGBA picture's colour by its alpha, which turned masks black).
+
 ## 0.8.0
 
 - `course`, `courses` and the one-command extract place trees, bushes and the forests by default, as the

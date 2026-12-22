@@ -243,3 +243,15 @@ def test_without_looks_the_file_stays_version_2():
     assert raw[:8] == b"H3DCARS2" and header["version"] == 2 and "images" not in entry
     assert all("uvAt" not in p and "uv2At" not in p for part in entry["lods"][0]["parts"] for p in part["pieces"])
     assert all("texture" not in m for m in entry["materials"])
+
+
+def test_shrinking_keeps_colour_where_alpha_is_zero():
+    # Alpha here is data (a mask), not opacity: Pillow alone would weight the colour by it and turn it black.
+    from PIL import Image
+
+    rgba = np.zeros((64, 64, 4), np.uint8)
+    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 200, 120, 40
+    for small in (carlooks._fit(rgba, (16, 16)),
+                  np.asarray(carlooks.resize_bands(Image.fromarray(rgba), (16, 16), Image.LANCZOS))):
+        assert small.shape == (16, 16, 4) and small[..., 3].max() == 0
+        assert np.abs(small[..., :3].astype(int) - [200, 120, 40]).max() <= 1

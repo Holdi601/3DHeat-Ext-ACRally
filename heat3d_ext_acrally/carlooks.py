@@ -380,6 +380,16 @@ def _mips(data: bytes, names: list[str], entries: list[tuple[int, int, int]]):
     return None
 
 
+def resize_bands(im, size: tuple[int, int], resample):
+    """An image resized channel by channel. Pillow weights an RGBA image's colour by its alpha when it resizes,
+    so where alpha is 0 the colour came out black: wrong where alpha is data (masks, gloss, layer weights)."""
+    from PIL import Image
+
+    if im.mode != "RGBA":
+        return im.resize(size, resample)
+    return Image.merge("RGBA", [band.resize(size, resample) for band in im.split()])
+
+
 def read_texture(packages, path: str, *, largest: int = 1024) -> np.ndarray:
     """A `Texture2D` as (h, w, 4) uint8 from its largest level no wider than `largest` (or its smallest), resized to fit."""
     from heat3d_gamefiles.unrealtexture import TextureError, _dds, bulk_map
@@ -429,7 +439,7 @@ def read_texture(packages, path: str, *, largest: int = 1024) -> np.ndarray:
     image = image.convert("RGBA")
     if max(image.size) > largest:
         scale = largest / max(image.size)
-        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)
+        image = resize_bands(image, (max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)
     return np.asarray(image, dtype=np.uint8).copy()
 
 
@@ -470,7 +480,7 @@ def _fit(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 
     if image.shape[1] == size[0] and image.shape[0] == size[1]:
         return image
-    return np.asarray(Image.fromarray(np.ascontiguousarray(image)).resize(size, Image.BILINEAR))
+    return np.asarray(resize_bands(Image.fromarray(np.ascontiguousarray(image)), size, Image.BILINEAR))
 
 
 def encode(image: np.ndarray, *, alpha: bool, quality: int = JPEG_QUALITY) -> tuple[bytes, str]:
