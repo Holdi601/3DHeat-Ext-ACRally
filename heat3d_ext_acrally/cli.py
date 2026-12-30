@@ -327,6 +327,12 @@ def _export_options(p) -> None:
         help="ground texture per 512 m tile, in pixels (2048 = 25 cm a pixel)",
     )
     p.add_argument(
+        "--no-lod-steps",
+        action="store_true",
+        help="keep the course as one mesh (default: its structures in cells with simplified shapes for the distance, "
+        "so 3DHeat's Level detail has steps; Full stays the course as written)",
+    )
+    p.add_argument(
         "--no-textures",
         action="store_true",
         help="flat colours only: a far smaller file, and no ground detail",

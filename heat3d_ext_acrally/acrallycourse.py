@@ -520,6 +520,12 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
         normals=normals,
         uvs=np.clip(np.concatenate(uvs), 0.0, 1.0).astype(np.float32) if textured else None,
     )
+    if not getattr(args, "no_lod_steps", False):
+        # Detail steps for 3DHeat (3DHeat-GameFiles lod-steps): structures in cells with simplified shapes.
+        from heat3d_gamefiles.lodcells import add_lod_steps
+
+        st = add_lod_steps(written)
+        print(f"detail steps left out: {st['skipped']}" if st.get("skipped") else f"detail steps: {st['cells']} cells, triangles by step {st['steps']}")
     print(f"\nwrote {written} ({written.stat().st_size:,} bytes)")
     return 0
 

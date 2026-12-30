@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (unreleased)
 
+- Detail steps for courses: after a course is written its structures are cut into cells, each a placed kind whose
+  finest shape is the course exactly as before and whose coarser shapes (about 1/4, 1/16, 1/64 of the triangles)
+  are drawn with distance (3DHeat-GameFiles 1.7.0 `lod-steps`). 3DHeat's Level detail has real steps: Full is the
+  course as before, triangle for triangle. `--no-lod-steps` keeps one mesh. Courses written before keep working;
+  `python -m heat3d_gamefiles lod-steps <course.glb>` gives them steps.
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.
