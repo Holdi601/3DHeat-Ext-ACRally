@@ -179,7 +179,13 @@ match wins):
 
 - A copy is considered if its origin is in the reach corridor (`margin + 60 m`)
   and drawn if its bounds touch the corridor.
-- Levels of detail follow [Levels of detail and the budget](https://holdi601.github.io/3DHeat-GameFiles/detail-budget.html):
+- A model placed at least 8 times, or one with coarser levels, that adds up to
+  3,000 triangles or more is written as itself: once per level of detail, its
+  copies as placements (3DHeat-GameFiles `placedkinds`). 3DHeat then draws each
+  copy in the level the game would: from the mesh's own screen sizes (the share
+  of the view's height its bounding sphere spans), as distances on a view 60
+  degrees high. `--no-lod-steps` melts everything together instead.
+- Levels of detail of what is melted together follow [Levels of detail and the budget](https://holdi601.github.io/3DHeat-GameFiles/detail-budget.html):
   distance bands, then the costliest models step down to fit the budget. Where
   even the coarsest levels exceed it, the furthest copies are left out, as in
   BeamNG, until it fits. Kerbs keep full detail and are never left out. The

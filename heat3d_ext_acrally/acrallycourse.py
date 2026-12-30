@@ -31,6 +31,7 @@ from .acrally import Placement, Stage, find_paks, is_track_tile, list_stages, op
 from heat3d_gamefiles.corridor import Corridor
 from heat3d_gamefiles.glb import Part, compute_normals, write_glb
 from heat3d_gamefiles.iostore import IoStoreError, Store
+from heat3d_gamefiles.placedkinds import Kind, Surface, add_placed_kinds, distance_of_screen_size, worth_placing
 from heat3d_gamefiles.surfaces import ROAD, TERRAIN, part_name
 from heat3d_gamefiles.unrealmesh import MeshShelf
 from heat3d_gamefiles.zen import Packages
@@ -455,7 +456,9 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
     for kind, count in sorted(ground_counts.items(), key=lambda kv: -kv[1]):
         print(f"    {count:9,} triangles  {count / total:5.1%}  {kind}")
 
-    # Everything else, with levels of detail as Forza's export picks them.
+    # Everything else: models as themselves in the game's own levels of detail, the rest melted together with levels
+    # as Forza's export picks them.
+    kinds: list[Kind] = []
     if not args.no_placed:
         categories = DEFAULT_CATEGORIES + (("trees",) if args.trees else ())
         chosen = []
@@ -467,6 +470,8 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
             if not reach.contains(where[None, :])[0]:
                 continue
             chosen.append((p, kind))
+        if not getattr(args, "no_lod_steps", False):
+            chosen, kinds = _kinds(chosen, shelf, frame, corridor)
         levels, budget, dropped = _levels(chosen, shelf, frame, route, args.detail_budget)
         by_part: dict[str, list] = {}
         copies: dict[str, int] = {}
@@ -520,6 +525,13 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
         normals=normals,
         uvs=np.clip(np.concatenate(uvs), 0.0, 1.0).astype(np.float32) if textured else None,
     )
+    if kinds:
+        st = add_placed_kinds(written, kinds, map_name=stage.name)
+        steps = sum(len(k.levels) > 1 for k in kinds)
+        print(
+            f"  {st['copies']:,} copies of {len(kinds)} models as themselves, {steps} of them in the game's own levels "
+            f"of detail: {st['triangles']:,} triangles at their finest, {st['unique']:,} in the file"
+        )
     if not getattr(args, "no_lod_steps", False):
         # Detail steps for 3DHeat (3DHeat-GameFiles lod-steps): structures in cells with simplified shapes.
         from heat3d_gamefiles.lodcells import add_lod_steps
@@ -528,6 +540,65 @@ def write_course(packages: Packages, shelf: MeshShelf, stage: Stage, frame: np.n
         print(f"detail steps left out: {st['skipped']}" if st.get("skipped") else f"detail steps: {st['cells']} cells, triangles by step {st['steps']}")
     print(f"\nwrote {written} ({written.stat().st_size:,} bytes)")
     return 0
+
+
+def _kinds(chosen, shelf: MeshShelf, frame: np.ndarray, corridor: Corridor) -> tuple[list, list[Kind]]:
+    """
+    The models better written as themselves, every level of detail once and each copy where it stands, and the copies
+    left to melt together (kerbs, which are ground; models too few or too small for it).
+    """
+    by_mesh: dict[str, list[int]] = {}
+    for number, (p, _kind) in enumerate(chosen):
+        by_mesh.setdefault(p.mesh.lower(), []).append(number)
+    kinds, gone, names = [], set(), {}
+    turn = frame[:3, :3]
+    back = np.linalg.inv(turn)
+    for key, numbers in by_mesh.items():
+        mesh, kind = shelf.get(chosen[numbers[0]][0].mesh), chosen[numbers[0]][1]
+        if mesh is None or kind == "kerbs":
+            continue
+        # As melted copies are: only those that reach into the band.
+        lods = [lod for lod in mesh.lods if len(lod.faces)]
+        if not lods:
+            continue
+        corners = lods[0].positions.astype(np.float64)
+        low, high = corners.min(axis=0), corners.max(axis=0)
+        box = np.array([[x, y, z, 1.0] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+        near = []
+        for n in numbers:
+            world = box @ (chosen[n][0].matrix @ frame)[:, :3]
+            if corridor.touches(world[:, [0, 2]].min(axis=0), world[:, [0, 2]].max(axis=0)):
+                near.append(n)
+        if not worth_placing(len(near), [len(lod.faces) for lod in lods]):
+            continue
+        # The model in the course's axes and metres, its copies between them: turn^-1 M turn.
+        unreal = np.array([chosen[n][0].matrix for n in near], np.float64)
+        matrices = np.zeros((len(near), 4, 4))
+        matrices[:, :3, :3] = back @ unreal[:, :3, :3] @ turn
+        matrices[:, 3, :3] = unreal[:, 3, :3] @ turn + frame[3, :3]
+        matrices[:, 3, 3] = 1.0
+        shown = [
+            [Surface(lod.positions.astype(np.float64) @ turn, front_faces(lod.faces, frame), colour=CATEGORY_COLOUR[kind])]
+            for lod in lods
+        ]
+        radius = float(np.linalg.norm((high - low) @ turn)) / 2
+        sizes = mesh.screen_sizes if len(mesh.screen_sizes) == len(lods) else []
+        name = key.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        names[name] = names.get(name, 0) + 1
+        kinds.append(
+            Kind(
+                name if names[name] == 1 else f"{name} {names[name]}",
+                shown,
+                matrices,
+                # A level is drawn until the size on screen the next one starts at.
+                distances=[distance_of_screen_size(radius, s) for s in sizes[1:]] or None,
+                labels=[f"LOD{i}" for i in range(len(lods))],
+                family=kind,
+                structure=kind != "trees",
+            )
+        )
+        gone.update(numbers)
+    return [c for n, c in enumerate(chosen) if n not in gone], kinds
 
 
 def _join(pieces):

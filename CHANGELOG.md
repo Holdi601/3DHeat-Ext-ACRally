@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (unreleased)
+
+- Models in the game's own levels of detail: a model placed often, or one with coarser levels, is written once per
+  level with its copies as placements, instead of every copy melted into one mesh. 3DHeat draws each copy in the level
+  the game would (each level's screen size from the mesh), Full detail included. Every copy keeps its full model near
+  the camera: before, copies past 25 m of the road were written coarser, and past 60 m at their coarsest.
+- `--no-lod-steps` melts everything into one mesh as before. Needs 3DHeat-GameFiles 1.8.0.
+
 ## 0.9.0 (unreleased)
 
 - Detail steps for courses: after a course is written its structures are cut into cells, each a placed kind whose

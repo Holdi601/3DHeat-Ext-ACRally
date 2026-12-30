@@ -329,8 +329,8 @@ def _export_options(p) -> None:
     p.add_argument(
         "--no-lod-steps",
         action="store_true",
-        help="keep the course as one mesh (default: its structures in cells with simplified shapes for the distance, "
-        "so 3DHeat's Level detail has steps; Full stays the course as written)",
+        help="keep the course as one mesh (default: models placed often in the game's own levels of detail, the other "
+        "structures in cells with simplified shapes for the distance, so 3DHeat's Level detail has steps)",
     )
     p.add_argument(
         "--no-textures",
