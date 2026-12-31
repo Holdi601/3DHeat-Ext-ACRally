@@ -2,11 +2,23 @@
 
 ## 0.10.0 (unreleased)
 
+**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
+Versions before this one close when they try to update themselves, and stay the old version.
+
+1. Close the program.
+2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
+3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
+
+You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
+updated by the app; there is nothing to do.
+
 - Models in the game's own levels of detail: a model placed often, or one with coarser levels, is written once per
   level with its copies as placements, instead of every copy melted into one mesh. 3DHeat draws each copy in the level
   the game would (each level's screen size from the mesh), Full detail included. Every copy keeps its full model near
   the camera: before, copies past 25 m of the road were written coarser, and past 60 m at their coarsest.
 - `--no-lod-steps` melts everything into one mesh as before. Needs 3DHeat-GameFiles 1.8.0.
+- A check for new maps reads a game's item lists and hashes its big archives again only when the game or the tool changed,
+  and no longer holds the PC up while it runs.
 
 ## 0.9.0 (unreleased)
 
