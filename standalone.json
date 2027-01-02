@@ -2,7 +2,8 @@
   "spec": "heat3d_ext_acrally.standalone_spec",
   "collect_submodules": ["numpy", "heat3d_gamefiles", "PIL", "lz4"],
   "optional_imports": {
-    "cryptography": "only for encrypted archives of the Unreal engine, which this tool never reads"
+    "cryptography": "only for encrypted archives of the Unreal engine, which this tool never reads",
+    "heat3d_update": "only the window of the map reader it uses inside (GameFiles), which never opens here"
   },
   "platforms": {
     "windows-x64": {"build": true, "tested": false, "note": "courses around a recorded run; CI builds and smoke-runs, not yet checked on a real install"},
